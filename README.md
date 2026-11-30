@@ -5,7 +5,7 @@
 
 EPITAPH est un environnement numérique destiné aux étudiants, enseignants, designers et créateurs. À terme, la plateforme réunira génération multimédia, édition, collaboration et apprentissage des workflows créatifs professionnels dans une application web unique.
 
-Ce dépôt décrit et accueillera la première étape de ce projet : une landing page aboutie et un socle d’API Rust minimal. Il ne s’agit pas encore de construire la plateforme complète ni de prétendre que des intégrations IA sont disponibles.
+Ce dépôt contient la landing page, des premiers studios utilisables dans le navigateur (GraphLabs, Layer) et une API Rust/Axum qui gère comptes, projets, médias, documents, espaces éducatifs et génération IA. La plateforme complète n’est pas terminée : ce qui fonctionne réellement et ce qui reste à faire sont détaillés dans [État d’avancement](#état-davancement) et [Reste à faire](#reste-à-faire). Aucune génération IA n’est simulée : elle ne fonctionne que si une clé de fournisseur est configurée côté serveur.
 
 ## Sommaire
 
@@ -13,7 +13,7 @@ Ce dépôt décrit et accueillera la première étape de ce projet : une landing
 - [Livrable initial](#livrable-initial)
 - [Stack technique cible](#stack-technique-cible)
 - [Architecture](#architecture)
-- [Structure de projet proposée](#structure-de-projet-proposée)
+- [Structure du dépôt](#structure-du-dépôt)
 - [Identité visuelle et expérience](#identité-visuelle-et-expérience)
 - [Structure de la landing page](#structure-de-la-landing-page)
 - [Interactions et accessibilité](#interactions-et-accessibilité)
@@ -21,7 +21,8 @@ Ce dépôt décrit et accueillera la première étape de ce projet : une landing
 - [Sécurité et configuration](#sécurité-et-configuration)
 - [Principes de produit](#principes-de-produit)
 - [Développement local](#développement-local)
-- [Évolutions envisagées](#évolutions-envisagées)
+- [État d’avancement](#état-davancement)
+- [Reste à faire](#reste-à-faire)
 
 ## Vision et périmètre
 
@@ -95,31 +96,32 @@ Principes de conception :
 - Architecture extensible vers des comptes éducatifs multi-organisations.
 - Les clés tierces ne sont jamais envoyées au navigateur.
 
-## Structure de projet proposée
-
-La structure ci-dessous est une cible d’organisation. Elle ne décrit pas des fichiers déjà présents : le dépôt actuel contient uniquement ce README.
+## Structure du dépôt
 
 ```text
 epitaph/
 ├── apps/
-│   ├── web/                       # React, TypeScript, Vite
+│   ├── web/                         # React 19, TypeScript, Vite, Tailwind
+│   │   ├── public/graphlab/         # Médias de démonstration
 │   │   └── src/
-│   │       ├── app/                # Router et composition de l’application
-│   │       ├── components/         # Composants partagés
-│   │       ├── features/           # Sections et fonctionnalités par domaine
-│   │       ├── pages/              # Landing et états de prévisualisation
-│   │       ├── styles/             # Tokens, styles globaux
-│   │       └── assets/             # Médias et ressources frontend
-│   └── api/                        # Rust / Axum
-│       └── src/
-│           ├── routes/             # Définition des routes HTTP
-│           ├── modules/            # Domaines métier
-│           ├── services/           # Cas d’usage et orchestration
-│           ├── adapters/           # PostgreSQL, Redis, S3, fournisseurs IA
-│           └── main.rs
-├── docs/                           # Décisions et documentation technique
-├── .env.example                    # Noms et valeurs locales non sensibles
-├── compose.yaml                    # Services locaux si nécessaire
+│   │       ├── api/                 # Clients HTTP de l’API (session par cookie)
+│   │       ├── components/          # Modales, sections de la landing
+│   │       ├── context/             # Session utilisateur
+│   │       ├── pages/               # Landing, atelier local, aperçus d’applications
+│   │       │   ├── graphlabs/       # Studio de workflows IA (nœuds)
+│   │       │   └── layer-studio/    # Éditeur d’images à calques (type Photopea)
+│   │       └── styles/              # Tokens et styles
+│   └── api/                         # Rust / Axum
+│       ├── migrations/              # Schéma PostgreSQL (sqlx)
+│       ├── src/
+│       │   ├── routes/              # Handlers HTTP
+│       │   ├── modules/             # Accès aux données par domaine
+│       │   ├── adapters/            # Stockage local/S3, fournisseur IA (KIE), e-mail
+│       │   ├── auth/                # Sessions, mots de passe, CSRF
+│       │   └── worker.rs            # Suivi des générations
+│       ├── tests/                   # Tests d’intégration
+│       └── .env.example
+├── compose.yaml                     # PostgreSQL + stockage S3 local (SeaweedFS)
 └── README.md
 ```
 
@@ -233,18 +235,16 @@ Exigences d’implémentation :
 
 ## API et backend
 
-Le backend initial se limite au socle nécessaire à la livraison. Une route de santé constitue le premier endpoint utile, par exemple `GET /health`, qui retourne un statut simple. Le chemin définitif et le format de réponse seront fixés lors de l’implémentation.
+L’API (`apps/api`) est documentée route par route dans [apps/api/README.md](apps/api/README.md). En résumé :
 
-Les domaines à prévoir dans l’architecture, sans les construire dans le livrable initial, sont :
+- **Comptes** : inscription, connexion, sessions par cookie `httpOnly`, protection CSRF, déconnexion (session ou toutes), changement et réinitialisation du mot de passe, limitation de débit par IP.
+- **Projets et médias** : projets par utilisateur, import d’images et de vidéos, stockage local ou compatible S3.
+- **Génération IA** : catalogue de modèles, création de jobs via l’adaptateur KIE, suivi en tâche de fond et copie des résultats dans les médias du projet. Sans `KIE_API_KEY`, la génération répond `503` (rien n’est simulé).
+- **Workflows GraphLabs** et **documents Layer** : enregistrés par projet.
+- **Espaces éducatifs** : organisations, classes avec code d’accès, devoirs, rendus et corrections ; un enseignant lit (sans modifier) les projets rendus dans sa classe.
+- **Liste d’attente** publique pour les appels à l’action de la landing.
 
-- authentification, autorisation et profils utilisateurs ;
-- organisations, établissements, espaces éducatifs, cours et inscriptions ;
-- projets créatifs et médias ;
-- adaptateurs de fournisseurs IA et jobs de génération asynchrones ;
-- suivi des crédits, de l’utilisation et des abonnements ;
-- tableaux de bord administratifs.
-
-Les traitements longs devront être confiés à des jobs asynchrones lorsque cette partie sera développée. L’API devra appliquer les règles d’accès côté serveur et ne jamais faire confiance aux contrôles d’accès du client seul.
+Les règles d’accès sont toutes appliquées côté serveur ; une ressource d’un autre utilisateur renvoie `404`.
 
 ## Sécurité et configuration
 
@@ -255,21 +255,7 @@ Les traitements longs devront être confiés à des jobs asynchrones lorsque cet
 - Configurer CORS, les origines autorisées et les paramètres de connexion selon l’environnement.
 - Ne pas activer de connexion à PostgreSQL, Redis ou S3 tant que ces services ne sont pas configurés.
 
-Exemple indicatif de variables futures (les noms définitifs dépendront de l’implémentation) :
-
-```dotenv
-APP_ENV=development
-API_HOST=127.0.0.1
-API_PORT=3000
-DATABASE_URL=
-REDIS_URL=
-S3_ENDPOINT=
-S3_BUCKET=
-S3_REGION=
-AI_PROVIDER_API_KEY=
-```
-
-Ne pas renseigner de vraies valeurs sensibles dans cet exemple.
+Les variables réellement utilisées sont listées, avec des valeurs locales non sensibles, dans [apps/api/.env.example](apps/api/.env.example) : base de données, cookies de session, CORS, stockage local ou S3, clé KIE, limitation de débit. Le fichier `.env` est ignoré par git ; ne jamais y committer de vraie clé.
 
 ## Principes de produit
 
@@ -283,24 +269,74 @@ Ne pas renseigner de vraies valeurs sensibles dans cet exemple.
 
 ## Développement local
 
-Le dépôt ne contient actuellement ni frontend ni backend ; aucune commande de lancement n’est donc disponible à ce stade. Une fois le scaffold créé, documenter ici les versions requises et les commandes réellement prises en charge, notamment :
+Prérequis : Node.js 22 et npm, Rust ≥ 1.80, Docker.
 
-1. l’installation des dépendances frontend ;
-2. le démarrage du serveur Vite ;
-3. le démarrage de l’API Rust ;
-4. les services locaux facultatifs (par exemple via Docker Compose) ;
-5. les vérifications et la construction de production.
+```powershell
+# 1. Services : PostgreSQL + stockage S3 local
+docker compose up -d --wait
 
-Ne pas copier des commandes supposées fonctionner avant leur ajout au dépôt.
+# 2. API (http://127.0.0.1:3000, migrations appliquées au démarrage)
+cd apps/api
+copy .env.example .env
+cargo run
 
-## Évolutions envisagées
+# 3. Front (http://127.0.0.1:5173, proxy /api vers l’API)
+cd apps/web
+npm ci
+npm run dev
+```
 
-1. Landing page et route de santé API.
-2. Authentification et profils.
-3. Projets et gestion des médias.
-4. Adaptateurs IA et génération asynchrone avec suivi de l’usage.
-5. Outils de création et édition dans le navigateur.
-6. Espaces d’apprentissage, classes et administration éducative.
-7. Collaboration et déploiement multi-tenant.
+Vérifications : `cargo test` et `cargo clippy --all-targets` dans `apps/api` (les tests d’intégration utilisent la base PostgreSQL locale) ; `npm run build` dans `apps/web`.
+
+Pages principales :
+
+| Route | Contenu |
+|---|---|
+| `/` | Landing page |
+| `/apps/graphlabs`, `/apps/graphlabs/studio` | Présentation et studio GraphLabs (workflows de nœuds, génération IA) |
+| `/apps/layer`, `/apps/layer/studio` | Présentation et éditeur d’images à calques |
+| `/apps/forma`, `/apps/motion`, `/apps/campaign`, `/apps/orbit`, `/apps/aula`, `/apps/collective` | Pages d’aperçu (applications pas encore construites) |
+| `/app` | Atelier et galerie de démonstration, fonctionnement local |
+| `/reset-password` | Réinitialisation du mot de passe (lien reçu par e-mail) |
+
+## État d’avancement
+
+- Landing page complète avec thème clair/sombre et pages d’aperçu des applications.
+- Comptes (session par cookie), mot de passe oublié, liste d’attente.
+- **GraphLabs** : canevas de nœuds (texte, génération d’image, génération vidéo, agrandissement, sorties), câbles typés, sauvegarde automatique des workflows, bibliothèque de médias du projet. La génération réelle demande une clé KIE.
+- **Layer** : éditeur d’images à calques inspiré de Photopea et de [photocraft](https://github.com/storytold/photocraft) (idées d’architecture uniquement, aucun code repris) : pinceau, crayon, gomme, pot de peinture, dégradé, pipette, sélections (rectangle, ellipse, lasso, baguette magique), transformation libre, recadrage, 16 modes de fusion, masques, calques de réglage, texte et formes, historique, palette de commandes, enregistrement dans les projets.
+- **API** : comptes, projets, médias, génération IA, workflows, documents, espaces éducatifs ; 21 tests automatisés.
+
+## Reste à faire
+
+**Avant une première mise en ligne**
+
+- Brancher un vrai service d’e-mail : aujourd’hui, le lien de réinitialisation est seulement écrit dans les logs, et uniquement en développement.
+- Permettre d’attribuer le rôle administrateur : la page `/admin` et le lien vers le système de design existent, mais aucun compte ne peut devenir administrateur.
+- Déploiement : images Docker, HTTPS (cookies `Secure`), secrets de production, stockage S3 réel, sauvegardes de la base.
+- Limitation de débit partagée (Redis) si l’API tourne sur plusieurs instances.
+- Tests du front : aucun test automatisé dans `apps/web` pour l’instant, et les studios n’ont pas encore été vérifiés à la main dans les navigateurs courants.
+
+**Génération IA**
+
+- Vérifier l’adaptateur KIE avec une vraie clé : il a été écrit d’après la documentation publique et jamais testé contre le service réel (le format attendu par Flux Kontext est ambigu dans la doc).
+- Aligner la landing sur les modèles réellement proposés : elle cite Nano Banana 2, Kling 3.0, Seedream ou Seedance, que l’API ne propose pas.
+- Image de référence en entrée des générateurs : montrée sur la landing, pas encore prise en charge par l’API.
+- Suivi des crédits et de la consommation par utilisateur, quotas.
+
+**Studios**
+
+- GraphLabs : liens depuis la section GraphLabs de la landing vers `/apps/graphlabs`, suppression de workflows, nœud d’image importée.
+- Layer : groupes de calques, styles de calque (ombre, contour…), filtres (flou, netteté, bruit), import/export PSD, édition du texte directement sur le canevas ; la page `/apps/layer` doit renvoyer vers `/apps/layer/studio`.
+- Forma, Motion, Campaign, Orbit, Aula, Collective : applications à construire (seules les pages d’aperçu existent).
+- Atelier `/app` : documents et canevas encore stockés dans le navigateur (`localStorage`), à brancher sur l’API.
+
+**Éducation**
+
+- Interface front des espaces éducatifs : l’API est prête (organisations, classes, devoirs, rendus, corrections), aucune page ne l’utilise encore.
+
+**Landing**
+
+- Corrections relevées lors de la revue : bas du « g » coupé dans le titre, pas de menu sous 1 280 px de large, maquette du hero illisible sur mobile, ancres `#app-*` et `#epitaph-studios` sans cible, images chargées depuis Unsplash.
 
 Chaque évolution doit préserver la séparation des responsabilités, la sécurité des comptes éducatifs et la transparence sur les fonctionnalités réellement disponibles.
