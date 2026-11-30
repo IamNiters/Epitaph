@@ -1,0 +1,36 @@
+﻿.gl-studio.epitaph-landing {
+  --bg-color: var(--ep-surface);
+  background: var(--ep-canvas);
+  color: var(--ep-text);
+  font-family: var(--ep-font-ui);
+}
+.gl-studio :focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+.gl-demo-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--ep-space-12);
+  padding: var(--ep-space-12) clamp(12px, 3vw, 32px);
+  background: var(--ep-surface);
+  border-bottom: 1px solid var(--ep-border);
+}
+.gl-demo-title {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ep-space-8);
+  padding: 6px 10px;
+  border-radius: calc(var(--ep-radius) * .65);
+  background: var(--ep-lavender);
+  color: var(--ep-on-accent);
+  font: 650 1.05rem var(--ep-font-heading);
+}
+.gl-demo-status {
+  display: flex;
+  align-items: center;
+  gap: var(--ep-space-8);
+  background: var(--ep-surface-secondary);
+  padding: var(--ep-space-8) clamp(12px, 3vw, 32px);
+  font-size: .875rem;
+}
+.gl-demo-status svg { flex: none; }

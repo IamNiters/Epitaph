@@ -1,0 +1,473 @@
+.epitaph-app {
+  --surface: #111115;
+  --raised: #1a1a20;
+  --muted: #a7a7b0;
+  --accent: #ad97ff;
+  --border: #2a2932;
+
+  font: 16px/1.5 'Inter', system-ui, sans-serif;
+  color: #f5f5f7;
+  background: #09090b;
+  color-scheme: dark;
+  min-height: 100vh;
+  min-width: 290px;
+}
+
+.epitaph-app * {
+  box-sizing: border-box;
+}
+
+.epitaph-app button,
+.epitaph-app select,
+.epitaph-app textarea {
+  font: inherit;
+  border-radius: 8px;
+}
+
+.epitaph-app button,
+.epitaph-app a {
+  cursor: pointer;
+}
+
+.epitaph-app :focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+.epitaph-app .top {
+  height: 66px;
+  padding: 0 clamp(16px, 3vw, 36px);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+.epitaph-app .top-left {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+}
+
+.epitaph-app .brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: 0.21em;
+  color: inherit;
+  text-decoration: none;
+}
+
+.epitaph-app .brand svg {
+  color: var(--accent);
+}
+
+.epitaph-app .back-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: var(--muted);
+  text-decoration: none;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  transition: color 0.15s ease, border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.epitaph-app .back-link:hover {
+  color: #f5f5f7;
+  background: var(--raised);
+  border-color: var(--border);
+}
+
+.epitaph-app .top-right {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.epitaph-app .local {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.epitaph-app .local i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #86cfab;
+}
+
+.epitaph-app .layout {
+  display: grid;
+  grid-template-columns: 190px minmax(0, 1fr);
+  min-height: calc(100vh - 66px);
+}
+
+.epitaph-app aside {
+  border-right: 1px solid var(--border);
+  padding: 24px 14px;
+  background: var(--surface);
+}
+
+.epitaph-app nav {
+  display: grid;
+  gap: 6px;
+}
+
+.epitaph-app nav a,
+.epitaph-app nav button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  color: var(--muted);
+  padding: 10px 12px;
+  text-align: left;
+  text-decoration: none;
+}
+
+.epitaph-app nav a:hover,
+.epitaph-app nav a[aria-current='page'],
+.epitaph-app nav button:hover,
+.epitaph-app nav button[aria-current='page'] {
+  color: var(--accent);
+  background: #211a33;
+  border-color: #3a2d53;
+}
+
+.epitaph-app main {
+  width: 100%;
+  max-width: 1440px;
+  margin-inline: auto;
+  padding: clamp(20px, 4vw, 54px);
+}
+
+.epitaph-app .intro {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  margin-bottom: 28px;
+}
+
+.epitaph-app h1 {
+  margin: 0;
+  font-size: clamp(2rem, 4.5vw, 3.4rem);
+  font-weight: 700;
+  line-height: 1.08;
+  letter-spacing: -0.055em;
+}
+
+.epitaph-app p {
+  color: var(--muted);
+  margin: 9px 0 0;
+}
+
+.epitaph-app .workspace {
+  display: grid;
+  grid-template-columns: minmax(245px, 0.75fr) minmax(0, 1.4fr);
+  gap: 16px;
+}
+
+.epitaph-app .workflow,
+.epitaph-app .result,
+.epitaph-app .media {
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  overflow: hidden;
+  background: var(--surface);
+}
+
+.epitaph-app .workflow {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: stretch;
+  padding: clamp(14px, 3vw, 32px);
+  background-image: radial-gradient(#30303c 1px, transparent 1px);
+  background-size: 16px 16px;
+}
+
+.epitaph-app .node {
+  border: 1px solid #373441;
+  border-radius: 10px;
+  padding: 14px;
+  background: var(--raised);
+}
+
+.epitaph-app .node label,
+.epitaph-app .node h2,
+.epitaph-app .caption strong {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.epitaph-app .node svg,
+.epitaph-app .connector {
+  color: var(--accent);
+}
+
+.epitaph-app .connector {
+  margin: 5px auto;
+}
+
+.epitaph-app h2,
+.epitaph-app label {
+  margin: 0;
+  font-size: 0.95rem;
+  font-weight: 650;
+}
+
+.epitaph-app select,
+.epitaph-app textarea {
+  display: block;
+  width: 100%;
+  background: #101015;
+  color: inherit;
+  border: 1px solid #403c4b;
+  padding: 8px 10px;
+  margin-top: 10px;
+}
+
+.epitaph-app textarea {
+  resize: vertical;
+}
+
+.epitaph-app .secondary,
+.epitaph-app .primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 8px 13px;
+  font-size: 0.875rem;
+  font-weight: 650;
+}
+
+.epitaph-app .secondary {
+  border: 1px solid var(--border);
+  background: var(--raised);
+  color: inherit;
+}
+
+.epitaph-app .secondary:hover {
+  border-color: var(--accent);
+}
+
+.epitaph-app .primary {
+  width: 100%;
+  border: 1px solid transparent;
+  background: var(--accent);
+  color: #181126;
+  margin-top: 10px;
+}
+
+.epitaph-app .primary:hover {
+  background: #c3b4ff;
+}
+
+.epitaph-app .result-bar,
+.epitaph-app .caption {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 13px 15px;
+}
+
+.epitaph-app .result-bar span {
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+.epitaph-app .preview {
+  width: 100%;
+  display: block;
+  aspect-ratio: 4 / 3;
+  object-fit: contain;
+  background: #0c0b10;
+}
+
+.epitaph-app .result .caption {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.epitaph-app .caption p {
+  white-space: pre-wrap;
+}
+
+.epitaph-app .gallery {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 245px), 1fr));
+  gap: 16px;
+}
+
+.epitaph-app .media img,
+.epitaph-app .media video {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  object-fit: cover;
+  background: #0c0b10;
+}
+
+.epitaph-app .media video {
+  object-fit: contain;
+}
+
+@media (max-width: 850px) {
+  .epitaph-app .layout {
+    grid-template-columns: 145px minmax(0, 1fr);
+  }
+  .epitaph-app .workspace {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 560px) {
+  .epitaph-app .layout {
+    display: block;
+  }
+  .epitaph-app aside {
+    padding: 8px 16px;
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .epitaph-app nav {
+    display: flex;
+  }
+  .epitaph-app .intro {
+    flex-wrap: wrap;
+  }
+  .epitaph-app .back-link span {
+    display: none;
+  }
+}
+
+.epitaph-app[data-ep-theme] {
+  --surface: var(--ep-surface);
+  --raised: var(--ep-surface-secondary);
+  --muted: var(--ep-muted);
+  --accent: var(--ep-lavender);
+  --border: var(--ep-border);
+  background: var(--ep-canvas);
+  color: var(--ep-text);
+  font-family: var(--ep-font-ui);
+  font-size: calc(16px * var(--ep-scale));
+}
+
+.epitaph-app[data-ep-theme] :is(h1, h2) { font-family: var(--ep-font-heading); }
+.epitaph-app[data-ep-theme] :is(.workflow, .result, .media) { border-radius: var(--ep-radius); }
+.epitaph-app[data-ep-theme] :is(.node, button, select, textarea) { border-radius: calc(var(--ep-radius) * .55); }
+.epitaph-app[data-ep-theme] :is(.workspace, .gallery) { gap: var(--ep-gap); }
+.epitaph-app[data-ep-theme] :is(.node, select, textarea) { border-color: var(--border); }
+.epitaph-app[data-ep-theme] :is(select, textarea, .preview, .media img, .media video) { background: var(--ep-canvas); }
+.epitaph-app[data-ep-theme] .workflow { background-image: radial-gradient(var(--border) 1px, transparent 1px); }
+.epitaph-app[data-ep-theme] :is(.back-link:hover, nav a:hover, nav a[aria-current], nav button:hover, nav button[aria-current]) {
+  color: var(--ep-text);
+  background: color-mix(in srgb, var(--accent) 25%, var(--surface));
+  border-color: var(--border);
+}
+.epitaph-app[data-ep-theme] :is(button, a) { transition: background-color var(--ep-duration), border-color var(--ep-duration); }
+.epitaph-app[data-ep-theme] .primary { color: var(--ep-on-accent); }
+.epitaph-app[data-ep-theme] .primary:hover { background: color-mix(in srgb, var(--accent) 90%, var(--ep-on-accent)); }
+@media (prefers-reduced-motion: reduce) {
+  .epitaph-app[data-ep-theme] :is(button, a) { transition-duration: 0s; }
+}
+
+@media (max-width: 560px) {
+  .epitaph-app .top:has(.top-right a) { height: auto; min-height: 66px; padding-block: 10px; flex-wrap: wrap; row-gap: 6px; }
+  .epitaph-app .top:has(.top-right a) .top-right { flex-wrap: wrap; }
+}
+
+.epitaph-app .studio-columns {
+  display: grid;
+  grid-template-columns: minmax(185px, .7fr) minmax(0, 2fr);
+  gap: 16px;
+  align-items: start;
+}
+.epitaph-app .studio-board-columns {
+  grid-template-columns: minmax(0, 1fr) minmax(155px, 220px);
+}
+.epitaph-app .studio-panel {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: clamp(12px, 2vw, 22px);
+}
+.epitaph-app .studio-list, .epitaph-app .studio-document {
+  display: grid;
+  gap: 12px;
+}
+.epitaph-app .studio-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.epitaph-app .studio-item, .epitaph-app .studio-field {
+  width: 100%;
+  min-width: 0;
+  color: inherit;
+  background: var(--raised);
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font: inherit;
+}
+.epitaph-app .studio-item {
+  display: grid;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.epitaph-app .studio-item small { color: var(--muted); }
+.epitaph-app .studio-item[aria-pressed='true'],
+.epitaph-app .studio-actions button[aria-pressed='true'] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.epitaph-app .studio-title { font-size: 1.5rem; font-weight: 700; }
+.epitaph-app .studio-heading { font-size: 1.125rem; font-weight: 650; }
+.epitaph-app .studio-block { display: flex; align-items: start; gap: 8px; }
+.epitaph-app .studio-block input { margin-top: 13px; accent-color: var(--accent); }
+.epitaph-app .studio-block textarea { margin: 0; resize: vertical; }
+.epitaph-app .studio-color { display: inline-flex; gap: 6px; align-items: center; }
+.epitaph-app .studio-surface {
+  display: block;
+  width: 100%;
+  aspect-ratio: 5 / 3;
+  margin-top: 12px;
+  border-radius: 8px;
+  background: radial-gradient(var(--border) 1px, transparent 1px) var(--raised);
+  background-size: 16px 16px;
+  touch-action: none;
+  user-select: none;
+  cursor: crosshair;
+}
+.epitaph-app .studio-surface[data-tool='select'] { cursor: default; }
+.epitaph-app .studio-surface[data-tool='select'] [data-layer] { cursor: grab; }
+.epitaph-app .studio-surface [data-active='true'] { filter: drop-shadow(0 0 2px var(--accent)); }
+@media (max-width: 930px) {
+  .epitaph-app .studio-columns { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 560px) {
+  .epitaph-app nav { flex-wrap: wrap; }
+}
+.epitaph-app .studio-geometry {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}

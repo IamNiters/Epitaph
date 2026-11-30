@@ -1,0 +1,418 @@
+import type { PointerEvent as ReactPointerEvent } from 'react'
+import { AlertCircle, Film, Image as ImageIcon, Inbox, Loader2, Play, Type, Wand2, X } from 'lucide-react'
+import { mediaUrl, type CatalogModel } from '../../api/studio'
+import {
+  NODE_WIDTH,
+  PORT_COLORS,
+  PORT_GAP,
+  PORT_TOP,
+  inputPorts,
+  outputPorts,
+  promptFor,
+  type GenerateData,
+  type Graph,
+  type GraphNode,
+  type OutputRef,
+  type Port,
+} from './graph'
+
+export interface PortGrab {
+  nodeId: string
+  handle: string
+  side: 'in' | 'out'
+}
+
+interface NodeCardProps {
+  node: GraphNode
+  graph: Graph
+  catalog: CatalogModel[]
+  selected: boolean
+  /** Port currently compatible with the wire being dragged (highlighted). */
+  connectableHandles: Set<string>
+  onSelect: () => void
+  onDragStart: (event: ReactPointerEvent) => void
+  onPortDown: (event: ReactPointerEvent, grab: PortGrab) => void
+  onChange: (node: GraphNode) => void
+  onRun: () => void
+  onDelete: () => void
+}
+
+const KIND_ICON = { prompt: Type, image: ImageIcon, video: Film, upscale: Wand2, output: Inbox }
+
+const fieldClass =
+  'w-full rounded-xl border border-stone-200/80 dark:border-white/10 bg-stone-50/90 dark:bg-white/[0.04] px-2.5 py-2 text-xs text-stone-800 dark:text-stone-100 outline-none focus:border-[#C8B5F5]'
+
+/** Stops canvas panning / node dragging when interacting with form fields. */
+const stop = (e: { stopPropagation: () => void }) => e.stopPropagation()
+
+export function NodeCard(props: NodeCardProps) {
+  const { node, graph, catalog, selected, connectableHandles, onSelect, onDragStart, onPortDown, onDelete } =
+    props
+  const inputs = inputPorts(node, catalog)
+  const outputs = outputPorts(node)
+  const iconKey = node.type === 'generate' ? node.data.kind : node.type
+  const Icon = KIND_ICON[iconKey]
+  const accent =
+    node.type === 'prompt'
+      ? PORT_COLORS.prompt
+      : node.type === 'generate'
+        ? PORT_COLORS[node.data.kind === 'video' ? 'video' : 'image']
+        : '#F5D99A'
+  const running = node.type === 'generate' && (node.data.status === 'running' || node.data.status === 'queued')
+
+  return (
+    <div
+      data-node-id={node.id}
+      className="absolute select-none"
+      style={{ left: node.position.x, top: node.position.y, width: NODE_WIDTH }}
+      onPointerDown={(e) => {
+        stop(e)
+        onSelect()
+      }}
+    >
+      <div
+        className={`glass-panel relative rounded-2xl border shadow-xl bg-white/95 dark:bg-[#191920]/95 transition-shadow ${
+          running ? 'gl-generating-ring border-transparent' : 'border-white/90 dark:border-white/12'
+        } ${selected ? 'ring-2 ring-[#C8B5F5] ring-offset-2 ring-offset-[#F9F8F6] dark:ring-offset-[#0F0F13]' : ''}`}
+      >
+        {/* Header = drag handle */}
+        <div
+          className="flex items-center justify-between gap-2 h-10 px-3.5 rounded-t-2xl cursor-grab active:cursor-grabbing border-b border-stone-200/60 dark:border-white/[0.06]"
+          onPointerDown={(e) => {
+            stop(e)
+            onSelect()
+            onDragStart(e)
+          }}
+        >
+          <span className="inline-flex items-center gap-2 text-[10px] font-semibold tracking-wider uppercase text-stone-500 dark:text-stone-400">
+            <span
+              className="w-5 h-5 rounded-md flex items-center justify-center text-stone-900"
+              style={{ backgroundColor: accent }}
+            >
+              <Icon size={11} />
+            </span>
+            {node.label}
+            {node.type === 'generate' && <StatusDot data={node.data} />}
+          </span>
+          <button
+            type="button"
+            aria-label={`Supprimer ${node.label}`}
+            title="Supprimer le nœud (Suppr)"
+            onPointerDown={stop}
+            onClick={onDelete}
+            className="w-6 h-6 rounded-lg flex items-center justify-center text-stone-400 hover:text-stone-900 dark:hover:text-white hover:bg-stone-100 dark:hover:bg-white/10"
+          >
+            <X size={13} />
+          </button>
+        </div>
+
+        <div className="p-3.5">
+          {node.type === 'prompt' && <PromptBody {...props} node={node} />}
+          {node.type === 'generate' && <GenerateBody {...props} node={node} graph={graph} />}
+          {node.type === 'output' && <OutputBody node={node} graph={graph} />}
+        </div>
+
+        {inputs.map((port, i) => (
+          <PortHandle
+            key={port.id}
+            port={port}
+            side="in"
+            index={i}
+            highlighted={connectableHandles.has(`${node.id}:${port.id}`)}
+            connected={graph.edges.some((e) => e.target === node.id && e.targetHandle === port.id)}
+            onPointerDown={(e) => onPortDown(e, { nodeId: node.id, handle: port.id, side: 'in' })}
+            nodeId={node.id}
+          />
+        ))}
+        {outputs.map((port, i) => (
+          <PortHandle
+            key={port.id}
+            port={port}
+            side="out"
+            index={i}
+            highlighted={false}
+            connected={graph.edges.some((e) => e.source === node.id && e.sourceHandle === port.id)}
+            onPointerDown={(e) => onPortDown(e, { nodeId: node.id, handle: port.id, side: 'out' })}
+            nodeId={node.id}
+          />
+        ))}
+      </div>
+    </div>
+  )
+}
+
+function PortHandle({
+  port,
+  side,
+  index,
+  highlighted,
+  connected,
+  onPointerDown,
+  nodeId,
+}: {
+  port: Port
+  side: 'in' | 'out'
+  index: number
+  highlighted: boolean
+  connected: boolean
+  onPointerDown: (e: ReactPointerEvent) => void
+  nodeId: string
+}) {
+  const PortIcon = port.type === 'prompt' ? Type : port.type === 'video' ? Film : ImageIcon
+  return (
+    <span
+      role="button"
+      tabIndex={-1}
+      aria-label={`${side === 'in' ? 'Entrée' : 'Sortie'} ${port.label}`}
+      title={`${side === 'in' ? 'Entrée' : 'Sortie'} ${port.label} — glissez pour brancher`}
+      data-port-node={nodeId}
+      data-port-handle={port.id}
+      data-port-side={side}
+      onPointerDown={(e) => {
+        stop(e)
+        onPointerDown(e)
+      }}
+      className={`absolute flex items-center justify-center w-6 h-6 rounded-full border-2 border-white dark:border-stone-900 shadow-md cursor-crosshair transition-transform duration-200 hover:scale-125 ${
+        highlighted ? 'scale-125 ring-4 ring-[#C8B5F5]/50' : connected ? 'scale-110' : 'opacity-90'
+      }`}
+      style={{
+        top: PORT_TOP + index * PORT_GAP - 12,
+        [side === 'in' ? 'left' : 'right']: -12,
+        backgroundColor: PORT_COLORS[port.type],
+      }}
+    >
+      <PortIcon size={10} className="text-stone-900 pointer-events-none" />
+    </span>
+  )
+}
+
+function StatusDot({ data }: { data: GenerateData }) {
+  const cls =
+    data.status === 'running' || data.status === 'queued'
+      ? 'bg-amber-400 animate-pulse'
+      : data.status === 'succeeded'
+        ? 'bg-emerald-400'
+        : data.status === 'failed'
+          ? 'bg-red-400'
+          : 'bg-stone-300 dark:bg-stone-600'
+  return <span aria-hidden="true" className={`w-2 h-2 rounded-full ${cls}`} />
+}
+
+function PromptBody({ node, onChange }: NodeCardProps & { node: Extract<GraphNode, { type: 'prompt' }> }) {
+  return (
+    <label className="flex flex-col gap-1.5">
+      <span className="text-[11px] font-semibold text-stone-700 dark:text-stone-200">Direction créative</span>
+      <textarea
+        rows={5}
+        value={node.data.text}
+        maxLength={4000}
+        onPointerDown={stop}
+        onKeyDown={stop}
+        onChange={(e) => onChange({ ...node, data: { text: e.target.value } })}
+        placeholder="Décrivez l’image ou la vidéo : sujet, lumière, cadrage, matières…"
+        className={`${fieldClass} resize-none leading-relaxed`}
+      />
+    </label>
+  )
+}
+
+function GenerateBody({
+  node,
+  graph,
+  catalog,
+  onChange,
+  onRun,
+}: NodeCardProps & { node: Extract<GraphNode, { type: 'generate' }> }) {
+  const models = catalog.filter((m) => m.kind === node.data.kind)
+  const model = catalog.find((m) => m.id === node.data.model)
+  const running = node.data.status === 'running' || node.data.status === 'queued'
+  const prompt = promptFor(graph, node.id)
+  const blocker = !model
+    ? 'Choisissez un modèle.'
+    : !model.available
+      ? 'Génération indisponible : aucun fournisseur IA n’est configuré sur le serveur.'
+      : model.promptRequired && !prompt?.trim()
+        ? 'Branchez un nœud TEXT rempli sur l’entrée Prompt.'
+        : model.options.some((o) => o.required && !node.data.options[o.name]?.trim())
+          ? 'Renseignez les options obligatoires.'
+          : null
+
+  function setModel(id: string) {
+    const next = catalog.find((m) => m.id === id)
+    const options: Record<string, string> = {}
+    for (const opt of next?.options ?? []) {
+      const kept = node.data.options[opt.name]
+      options[opt.name] = kept && (!opt.values || opt.values.includes(kept)) ? kept : (opt.default ?? '')
+    }
+    onChange({ ...node, data: { ...node.data, model: id, options } })
+  }
+
+  return (
+    <div className="flex flex-col gap-2.5">
+      <select
+        aria-label="Modèle"
+        value={node.data.model}
+        onPointerDown={stop}
+        onChange={(e) => setModel(e.target.value)}
+        className={fieldClass}
+      >
+        {!model && <option value="">Choisir un modèle…</option>}
+        {models.map((m) => (
+          <option key={m.id} value={m.id}>
+            {m.label}
+            {m.available ? '' : ' (indisponible)'}
+          </option>
+        ))}
+      </select>
+
+      {model && model.options.length > 0 && (
+        <div className="grid grid-cols-2 gap-2">
+          {model.options.map((opt) => (
+            <label
+              key={opt.name}
+              className={`flex flex-col gap-1 text-[10px] font-semibold uppercase tracking-wider text-stone-400 ${
+                opt.values ? '' : 'col-span-2'
+              }`}
+            >
+              {OPTION_LABELS[opt.name] ?? opt.name}
+              {opt.values ? (
+                <select
+                  value={node.data.options[opt.name] ?? ''}
+                  onPointerDown={stop}
+                  onChange={(e) =>
+                    onChange({
+                      ...node,
+                      data: { ...node.data, options: { ...node.data.options, [opt.name]: e.target.value } },
+                    })
+                  }
+                  className={`${fieldClass} normal-case tracking-normal font-medium`}
+                >
+                  {opt.values.map((v) => (
+                    <option key={v} value={v}>
+                      {v}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <input
+                  type="url"
+                  value={node.data.options[opt.name] ?? ''}
+                  placeholder="https://… (URL publique)"
+                  onPointerDown={stop}
+                  onKeyDown={stop}
+                  onChange={(e) =>
+                    onChange({
+                      ...node,
+                      data: { ...node.data, options: { ...node.data.options, [opt.name]: e.target.value } },
+                    })
+                  }
+                  className={`${fieldClass} normal-case tracking-normal font-medium`}
+                />
+              )}
+            </label>
+          ))}
+        </div>
+      )}
+
+      <Preview data={node.data} running={running} />
+
+      {node.data.status === 'failed' && node.data.error && (
+        <p role="alert" className="flex items-start gap-1.5 text-[11px] text-red-600 dark:text-red-300">
+          <AlertCircle size={13} className="shrink-0 mt-px" />
+          {node.data.error}
+        </p>
+      )}
+
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-[10px] text-stone-400 leading-snug">
+          {running ? 'Génération en cours… (peut prendre plusieurs minutes)' : (blocker ?? model?.description)}
+        </span>
+        <button
+          type="button"
+          onPointerDown={stop}
+          onClick={onRun}
+          disabled={Boolean(blocker) || running}
+          className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#C8B5F5]/35 dark:bg-[#C8B5F5]/25 border border-[#C8B5F5] text-stone-900 dark:text-white text-[11px] font-semibold hover:bg-[#C8B5F5]/55 transition-colors disabled:opacity-45 disabled:cursor-not-allowed"
+        >
+          {running ? <Loader2 size={12} className="animate-spin" /> : <Play size={12} />}
+          Générer
+        </button>
+      </div>
+    </div>
+  )
+}
+
+const OPTION_LABELS: Record<string, string> = {
+  aspectRatio: 'Format',
+  outputFormat: 'Fichier',
+  duration: 'Durée (s)',
+  resolution: 'Résolution',
+  imageUrl: 'Image source',
+  upscaleFactor: 'Facteur',
+}
+
+function Preview({ data, running }: { data: GenerateData; running: boolean }) {
+  const outputs = data.outputs ?? []
+  if (outputs.length > 0) return <MediaGrid items={outputs} />
+  return (
+    <div className="h-36 rounded-xl border border-stone-200/70 dark:border-white/10 flex flex-col items-center justify-center gap-2 text-center p-4 bg-gradient-to-br from-[#C8B5F5]/18 via-transparent to-[#A9D9F5]/15">
+      <span className="w-9 h-9 rounded-2xl bg-[#C8B5F5]/30 border border-[#C8B5F5]/60 flex items-center justify-center text-stone-800 dark:text-[#C8B5F5]">
+        {running ? <Loader2 size={16} className="animate-spin" /> : data.kind === 'video' ? <Film size={16} /> : <ImageIcon size={16} />}
+      </span>
+      <span className="text-[11px] font-medium text-stone-500 dark:text-stone-400">
+        {running ? 'Le modèle travaille…' : 'Le résultat apparaîtra ici'}
+      </span>
+    </div>
+  )
+}
+
+export function MediaGrid({ items }: { items: OutputRef[] }) {
+  return (
+    <div className={`grid gap-2 ${items.length > 1 ? 'grid-cols-2' : 'grid-cols-1'}`}>
+      {items.map((item) =>
+        item.kind === 'video' ? (
+          <video
+            key={item.id}
+            src={mediaUrl(item.id)}
+            controls
+            muted
+            playsInline
+            preload="metadata"
+            onPointerDown={stop}
+            className="w-full rounded-xl border border-stone-200/70 dark:border-white/10 bg-stone-900"
+          />
+        ) : (
+          <a
+            key={item.id}
+            href={mediaUrl(item.id)}
+            target="_blank"
+            rel="noreferrer"
+            onPointerDown={stop}
+            title="Ouvrir en taille réelle"
+          >
+            <img
+              src={mediaUrl(item.id)}
+              alt="Résultat généré"
+              loading="lazy"
+              className="w-full aspect-square object-cover rounded-xl border border-stone-200/70 dark:border-white/10"
+            />
+          </a>
+        ),
+      )}
+    </div>
+  )
+}
+
+function OutputBody({ node, graph }: { node: Extract<GraphNode, { type: 'output' }>; graph: Graph }) {
+  const items = graph.edges
+    .filter((e) => e.target === node.id)
+    .map((e) => graph.nodes.find((n) => n.id === e.source))
+    .flatMap((n) => (n?.type === 'generate' ? (n.data.outputs ?? []) : []))
+  return items.length > 0 ? (
+    <MediaGrid items={items} />
+  ) : (
+    <div className="h-28 rounded-xl border border-dashed border-stone-300/80 dark:border-white/15 flex items-center justify-center text-center px-4 text-[11px] text-stone-400">
+      Branchez des générateurs : leurs résultats se rassemblent ici.
+    </div>
+  )
+}
