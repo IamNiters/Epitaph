@@ -1,0 +1,7 @@
+# Rust
+/target/
+
+# Environnement local (ne jamais committer de secrets)
+.env
+.env.*
+!.env.example

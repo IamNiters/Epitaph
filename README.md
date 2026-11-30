@@ -97,7 +97,7 @@ Principes de conception :
 
 ## Structure de projet proposée
 
-La structure ci-dessous est une cible d’organisation. Elle ne décrit pas des fichiers déjà présents : le dépôt actuel contient uniquement ce README.
+La structure ci-dessous est une cible d’organisation. Seul le scaffold de l’API (`apps/api`), le workspace Cargo racine, `.env.example` et la CI de l’API existent aujourd’hui ; le frontend n’est pas encore présent.
 
 ```text
 epitaph/
@@ -233,7 +233,14 @@ Exigences d’implémentation :
 
 ## API et backend
 
-Le backend initial se limite au socle nécessaire à la livraison. Une route de santé constitue le premier endpoint utile, par exemple `GET /health`, qui retourne un statut simple. Le chemin définitif et le format de réponse seront fixés lors de l’implémentation.
+Le backend initial se limite au socle nécessaire à la livraison : configuration par variables d’environnement, journaux structurés (`tracing`), CORS limité aux origines déclarées, identifiant de requête `x-request-id`, erreurs JSON uniformes et arrêt propre sur Ctrl+C ou SIGTERM.
+
+| Route | Réponse |
+|---|---|
+| `GET /health` | `200` — `{"status":"ok","version":"0.1.0","environment":"development"}` |
+| Toute autre route | `404` — `{"error":{"code":"not_found","message":"Ressource introuvable."}}` |
+
+`/health` indique seulement que le processus répond ; il ne vérifie aucune dépendance externe.
 
 Les domaines à prévoir dans l’architecture, sans les construire dans le livrable initial, sont :
 
@@ -283,13 +290,30 @@ Ne pas renseigner de vraies valeurs sensibles dans cet exemple.
 
 ## Développement local
 
-Le dépôt ne contient actuellement ni frontend ni backend ; aucune commande de lancement n’est donc disponible à ce stade. Une fois le scaffold créé, documenter ici les versions requises et les commandes réellement prises en charge, notamment :
+### API (Rust / Axum)
 
-1. l’installation des dépendances frontend ;
-2. le démarrage du serveur Vite ;
-3. le démarrage de l’API Rust ;
-4. les services locaux facultatifs (par exemple via Docker Compose) ;
-5. les vérifications et la construction de production.
+Prérequis : toolchain Rust **stable** (édition 2024, testé avec Rust 1.97), installée via [rustup](https://rustup.rs).
+
+```bash
+cp .env.example .env          # facultatif : toutes les variables ont un défaut local
+cargo run -p epitaph-api      # écoute sur http://127.0.0.1:3000
+curl http://127.0.0.1:3000/health
+```
+
+Vérifications, identiques à la CI (`.github/workflows/api.yml`) :
+
+```bash
+cargo fmt --all --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+cargo build --release
+```
+
+Variables reconnues : `APP_ENV`, `API_HOST`, `API_PORT`, `CORS_ALLOWED_ORIGINS` (obligatoire en production, joker `*` refusé), `LOG_FORMAT` et `RUST_LOG`. Voir `.env.example`.
+
+### Frontend
+
+Pas encore présent dans le dépôt. Documenter ici l’installation et le serveur Vite lorsqu’il sera ajouté. Les services locaux (PostgreSQL via Docker Compose) seront ajoutés avec leur première utilisation.
 
 Ne pas copier des commandes supposées fonctionner avant leur ajout au dépôt.
 
