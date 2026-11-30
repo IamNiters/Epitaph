@@ -30,6 +30,7 @@ pub fn router(state: AppState) -> Router {
 
     Router::new()
         .route("/health", get(health::health))
+        .route("/ready", get(health::ready))
         .fallback(not_found)
         .with_state(state)
         // Les couches s'appliquent de bas en haut : l'identifiant de requête

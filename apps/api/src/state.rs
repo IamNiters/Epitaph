@@ -1,18 +1,20 @@
 use std::sync::Arc;
 
+use crate::adapters::postgres::Databases;
 use crate::config::Config;
 
-/// État partagé entre les handlers. Les futurs adaptateurs (PostgreSQL,
-/// stockage objet, fournisseurs IA) y seront ajoutés lorsqu'ils existeront.
+/// État partagé entre les handlers.
 #[derive(Clone)]
 pub struct AppState {
     pub config: Arc<Config>,
+    pub db: Databases,
 }
 
 impl AppState {
-    pub fn new(config: Config) -> Self {
+    pub fn new(config: Config, db: Databases) -> Self {
         Self {
             config: Arc::new(config),
+            db,
         }
     }
 }

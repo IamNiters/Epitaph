@@ -16,10 +16,13 @@ pub mod state;
 
 use axum::Router;
 
+use crate::adapters::postgres::Databases;
 use crate::config::Config;
 use crate::state::AppState;
 
-/// Construit l'application complète à partir de sa configuration.
-pub fn app(config: Config) -> Router {
-    routes::router(AppState::new(config))
+/// Construit l'application complète. Les connexions aux bases sont ouvertes
+/// à la demande : aucune n'est tentée ici.
+pub fn app(config: Config) -> Result<Router, sqlx::Error> {
+    let db = Databases::connect_lazy(&config.database)?;
+    Ok(routes::router(AppState::new(config, db)))
 }

@@ -12,10 +12,14 @@ fn app() -> Router {
     let config = Config::from_lookup(|name| match name {
         "APP_ENV" => Some("test".into()),
         "CORS_ALLOWED_ORIGINS" => Some(ALLOWED_ORIGIN.into()),
+        // Port fermé : les pools sont paresseux, aucune connexion n'est tentée
+        // sauf par /ready, qui doit alors répondre 503.
+        "CORE_DATABASE_URL" => Some("postgres://u:p@127.0.0.1:1/core".into()),
+        "STUDIO_DATABASE_URL" => Some("postgres://u:p@127.0.0.1:1/studio".into()),
         _ => None,
     })
     .expect("configuration de test valide");
-    epitaph_api::app(config)
+    epitaph_api::app(config).expect("application construite")
 }
 
 async fn json_body(response: axum::response::Response) -> Value {
@@ -77,4 +81,18 @@ async fn cors_allows_only_configured_origins() {
             .headers()
             .contains_key(header::ACCESS_CONTROL_ALLOW_ORIGIN)
     );
+}
+
+#[tokio::test]
+async fn ready_returns_503_when_database_is_unreachable() {
+    let response = app()
+        .oneshot(Request::get("/ready").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let body = json_body(response).await;
+    assert_eq!(body["error"]["code"], "unavailable");
+    // Aucun détail interne (hôte, identifiants) n'est renvoyé au client.
+    assert!(!body.to_string().contains("127.0.0.1"));
 }

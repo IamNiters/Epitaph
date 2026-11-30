@@ -97,7 +97,7 @@ Principes de conception :
 
 ## Structure de projet proposée
 
-La structure ci-dessous est une cible d’organisation. Seul le scaffold de l’API (`apps/api`), le workspace Cargo racine, `.env.example` et la CI de l’API existent aujourd’hui ; le frontend n’est pas encore présent.
+La structure ci-dessous est une cible d’organisation. Existent aujourd’hui : l’API (`apps/api`, avec ses migrations), le workspace Cargo racine, `compose.yaml`, `deploy/postgres`, `.env.example` et la CI de l’API ; le frontend n’est pas encore présent.
 
 ```text
 epitaph/
@@ -238,9 +238,27 @@ Le backend initial se limite au socle nécessaire à la livraison : configuratio
 | Route | Réponse |
 |---|---|
 | `GET /health` | `200` — `{"status":"ok","version":"0.1.0","environment":"development"}` |
+| `GET /ready` | `200` — `{"status":"ready"}` si toutes les bases répondent, `503` sinon |
 | Toute autre route | `404` — `{"error":{"code":"not_found","message":"Ressource introuvable."}}` |
 
-`/health` indique seulement que le processus répond ; il ne vérifie aucune dépendance externe.
+`/health` indique seulement que le processus répond. `/ready` vérifie en plus PostgreSQL, sans jamais renvoyer de détail interne au client.
+
+### Données : une base par application
+
+| Base | Contenu | Migrations |
+|---|---|---|
+| `epitaph_core` | utilisateurs (liés à Keycloak), organisations, appartenances, comptes et registre de crédits | `apps/api/migrations/core` |
+| `epitaph_studio` | projets, workspaces, membres, nœuds, liens, textes co-écrits, journal d’opérations, médias, générations, commentaires | `apps/api/migrations/studio` |
+
+Les bases ne se référencent pas entre elles par clé étrangère : un identifiant venant d’une autre base est stocké tel quel et sa cohérence est assurée par les services. Une base `learning` (classes, cours, rendus) suivra.
+
+Règles de sécurité appliquées par PostgreSQL lui-même, testées en CI :
+
+- **Deux rôles.** `epitaph_owner` possède les tables et ne sert qu’aux migrations ; `epitaph_api` est le rôle de l’API, sans `SUPERUSER` ni `BYPASSRLS`.
+- **Isolation par organisation (RLS).** Chaque table porte `organization_id`, avec une Row Level Security activée et forcée. L’API ouvre ses transactions avec `begin_scoped`, qui pose `app.organization_id` et `app.user_id` ; sans ce contexte, aucune ligne n’est visible.
+- **Crédits.** Un solde ne change que par l’ajout d’une transaction au registre, qui est en ajout seul. La base refuse un solde négatif ou un dépassement du plafond d’un étudiant, dans la même transaction que la dépense.
+- **Facturation.** Chaque workspace a un mode `shared` (le workspace paie) ou `personal` (l’étudiant qui génère paie), choisi par l’intervenant.
+- **Nœuds.** Un nœud dont une génération est en cours ne peut pas être supprimé, ni directement ni par la suppression de son workspace.
 
 Les domaines à prévoir dans l’architecture, sans les construire dans le livrable initial, sont :
 
@@ -260,23 +278,10 @@ Les traitements longs devront être confiés à des jobs asynchrones lorsque cet
 - Ne jamais inclure de clé fournisseur dans le bundle frontend, le dépôt ou les journaux.
 - Vérifier côté serveur les entrées, les droits d’accès et les limites d’usage.
 - Configurer CORS, les origines autorisées et les paramètres de connexion selon l’environnement.
-- Ne pas activer de connexion à PostgreSQL, Redis ou S3 tant que ces services ne sont pas configurés.
+- Ne pas activer de connexion à Redis ou S3 tant que ces services ne sont pas configurés.
+- Ne jamais donner à l’API les identifiants du rôle propriétaire ni d’un superutilisateur.
 
-Exemple indicatif de variables futures (les noms définitifs dépendront de l’implémentation) :
-
-```dotenv
-APP_ENV=development
-API_HOST=127.0.0.1
-API_PORT=3000
-DATABASE_URL=
-REDIS_URL=
-S3_ENDPOINT=
-S3_BUCKET=
-S3_REGION=
-AI_PROVIDER_API_KEY=
-```
-
-Ne pas renseigner de vraies valeurs sensibles dans cet exemple.
+Les variables reconnues sont décrites dans `.env.example`. Ne pas y renseigner de vraies valeurs sensibles.
 
 ## Principes de produit
 
@@ -294,10 +299,20 @@ Ne pas renseigner de vraies valeurs sensibles dans cet exemple.
 
 Prérequis : toolchain Rust **stable** (édition 2024, testé avec Rust 1.97), installée via [rustup](https://rustup.rs).
 
+PostgreSQL 18 est requis (`uuidv7()`). Avec Docker :
+
 ```bash
-cp .env.example .env          # facultatif : toutes les variables ont un défaut local
-cargo run -p epitaph-api      # écoute sur http://127.0.0.1:3000
-curl http://127.0.0.1:3000/health
+cp .env.example .env
+docker compose up -d postgres               # crée les rôles et les bases au premier démarrage
+cargo run -p epitaph-api -- migrate         # applique les migrations (rôle epitaph_owner)
+cargo run -p epitaph-api                    # écoute sur http://127.0.0.1:3000
+curl http://127.0.0.1:3000/ready
+```
+
+Sans Docker, sur un PostgreSQL 18 existant (et en production sur le serveur), créer les rôles et les bases une fois en superutilisateur :
+
+```bash
+psql -v ON_ERROR_STOP=1 -v owner_password='…' -v api_password='…' -f deploy/postgres/bootstrap.sql
 ```
 
 Vérifications, identiques à la CI (`.github/workflows/api.yml`) :
@@ -305,15 +320,15 @@ Vérifications, identiques à la CI (`.github/workflows/api.yml`) :
 ```bash
 cargo fmt --all --check
 cargo clippy --all-targets -- -D warnings
-cargo test
+TEST_DATABASE_URL=postgres://postgres:postgres-dev@127.0.0.1:5432/postgres cargo test
 cargo build --release
 ```
 
-Variables reconnues : `APP_ENV`, `API_HOST`, `API_PORT`, `CORS_ALLOWED_ORIGINS` (obligatoire en production, joker `*` refusé), `LOG_FORMAT` et `RUST_LOG`. Voir `.env.example`.
+Les tests PostgreSQL créent puis suppriment leurs propres bases `epitaph_test_*`. Sans `TEST_DATABASE_URL`, ils sont ignorés en local ; en CI, ils échouent.
 
 ### Frontend
 
-Pas encore présent dans le dépôt. Documenter ici l’installation et le serveur Vite lorsqu’il sera ajouté. Les services locaux (PostgreSQL via Docker Compose) seront ajoutés avec leur première utilisation.
+Pas encore présent dans le dépôt. Documenter ici l’installation et le serveur Vite lorsqu’il sera ajouté.
 
 Ne pas copier des commandes supposées fonctionner avant leur ajout au dépôt.
 

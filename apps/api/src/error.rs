@@ -13,6 +13,8 @@ use serde::Serialize;
 pub enum AppError {
     #[error("ressource introuvable")]
     NotFound,
+    #[error("service indisponible : {0}")]
+    Unavailable(String),
     #[error("erreur interne : {0}")]
     Internal(String),
 }
@@ -32,6 +34,11 @@ impl AppError {
     fn status_and_code(&self) -> (StatusCode, &'static str, &'static str) {
         match self {
             Self::NotFound => (StatusCode::NOT_FOUND, "not_found", "Ressource introuvable."),
+            Self::Unavailable(_) => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "unavailable",
+                "Service temporairement indisponible.",
+            ),
             Self::Internal(_) => (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "internal_error",
@@ -43,8 +50,10 @@ impl AppError {
 
 impl IntoResponse for AppError {
     fn into_response(self) -> Response {
-        if let Self::Internal(detail) = &self {
-            tracing::error!(%detail, "erreur interne");
+        match &self {
+            Self::Internal(detail) => tracing::error!(%detail, "erreur interne"),
+            Self::Unavailable(detail) => tracing::warn!(%detail, "service indisponible"),
+            Self::NotFound => {}
         }
         let (status, code, message) = self.status_and_code();
         (

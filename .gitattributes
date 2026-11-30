@@ -1,0 +1,8 @@
+# Fins de ligne LF imposées :
+# - les scripts shell sont exécutés dans des conteneurs Linux ;
+# - sqlx vérifie la somme de contrôle de chaque migration appliquée : une
+#   copie en CRLF (checkout Windows) serait refusée par une base migrée en LF.
+*.sh   text eol=lf
+*.sql  text eol=lf
+*.yaml text eol=lf
+*.yml  text eol=lf
