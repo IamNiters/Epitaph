@@ -51,6 +51,76 @@ pub struct Config {
     /// Origines autorisées à appeler l'API depuis un navigateur.
     pub cors_allowed_origins: Vec<HeaderValue>,
     pub log_format: LogFormat,
+    pub database: DatabaseConfig,
+}
+
+/// URL de connexion contenant un mot de passe : jamais affichée en clair,
+/// y compris dans les journaux ou les messages de panique.
+#[derive(Clone, PartialEq, Eq)]
+pub struct SecretUrl(String);
+
+impl SecretUrl {
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Debug for SecretUrl {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("SecretUrl(***)")
+    }
+}
+
+/// Connexions de l'API en fonctionnement (rôle `epitaph_api`), une par base.
+#[derive(Debug, Clone)]
+pub struct DatabaseConfig {
+    pub core_url: SecretUrl,
+    pub studio_url: SecretUrl,
+    pub max_connections: u32,
+}
+
+/// Connexions utilisées par `epitaph-api migrate` (rôle `epitaph_owner`).
+#[derive(Debug, Clone)]
+pub struct MigrationConfig {
+    pub core_url: SecretUrl,
+    pub studio_url: SecretUrl,
+}
+
+impl MigrationConfig {
+    pub fn from_env() -> Result<Self, ConfigError> {
+        Self::from_lookup(|name| std::env::var(name).ok())
+    }
+
+    pub fn from_lookup(lookup: impl Fn(&str) -> Option<String>) -> Result<Self, ConfigError> {
+        let get = non_empty(&lookup);
+        Ok(Self {
+            core_url: database_url(&get, "CORE_MIGRATION_DATABASE_URL")?,
+            studio_url: database_url(&get, "STUDIO_MIGRATION_DATABASE_URL")?,
+        })
+    }
+}
+
+fn non_empty(lookup: &impl Fn(&str) -> Option<String>) -> impl Fn(&str) -> Option<String> {
+    move |name: &str| {
+        lookup(name)
+            .map(|v| v.trim().to_owned())
+            .filter(|v| !v.is_empty())
+    }
+}
+
+fn database_url(
+    get: &impl Fn(&str) -> Option<String>,
+    name: &'static str,
+) -> Result<SecretUrl, ConfigError> {
+    let url = get(name).ok_or(ConfigError::Missing(name))?;
+    if !(url.starts_with("postgres://") || url.starts_with("postgresql://")) {
+        return Err(ConfigError::Invalid {
+            name,
+            value: "***".to_owned(),
+            reason: "URL postgres:// attendue",
+        });
+    }
+    Ok(SecretUrl(url))
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -61,6 +131,8 @@ pub enum ConfigError {
         value: String,
         reason: &'static str,
     },
+    #[error("{0} est obligatoire")]
+    Missing(&'static str),
     #[error("{0} est obligatoire en production")]
     MissingInProduction(&'static str),
 }
@@ -77,11 +149,7 @@ impl Config {
     /// Construit la configuration à partir d'une fonction de lecture des
     /// variables, ce qui permet de la tester sans toucher à l'environnement.
     pub fn from_lookup(lookup: impl Fn(&str) -> Option<String>) -> Result<Self, ConfigError> {
-        let get = |name: &str| {
-            lookup(name)
-                .map(|v| v.trim().to_owned())
-                .filter(|v| !v.is_empty())
-        };
+        let get = non_empty(&lookup);
 
         let env = match get("APP_ENV").as_deref() {
             None | Some("development") => AppEnv::Development,
@@ -135,12 +203,31 @@ impl Config {
             }
         };
 
+        let max_connections =
+            match get("DATABASE_MAX_CONNECTIONS") {
+                None => 10,
+                Some(v) => v.parse().ok().filter(|n| (1..=200).contains(n)).ok_or(
+                    ConfigError::Invalid {
+                        name: "DATABASE_MAX_CONNECTIONS",
+                        value: v,
+                        reason: "entier entre 1 et 200 attendu",
+                    },
+                )?,
+            };
+
+        let database = DatabaseConfig {
+            core_url: database_url(&get, "CORE_DATABASE_URL")?,
+            studio_url: database_url(&get, "STUDIO_DATABASE_URL")?,
+            max_connections,
+        };
+
         Ok(Self {
             env,
             host,
             port,
             cors_allowed_origins,
             log_format,
+            database,
         })
     }
 
@@ -179,11 +266,18 @@ mod tests {
     use super::*;
     use std::collections::HashMap;
 
+    const CORE_URL: &str = "postgres://epitaph_api:secret@localhost/epitaph_core";
+    const STUDIO_URL: &str = "postgres://epitaph_api:secret@localhost/epitaph_studio";
+
+    /// Configuration minimale valide, surchargée par `vars`.
     fn config(vars: &[(&str, &str)]) -> Result<Config, ConfigError> {
-        let map: HashMap<String, String> = vars
-            .iter()
-            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
-            .collect();
+        let mut map: HashMap<String, String> = HashMap::from([
+            ("CORE_DATABASE_URL".to_owned(), CORE_URL.to_owned()),
+            ("STUDIO_DATABASE_URL".to_owned(), STUDIO_URL.to_owned()),
+        ]);
+        for (k, v) in vars {
+            map.insert((*k).to_owned(), (*v).to_owned());
+        }
         Config::from_lookup(|name| map.get(name).cloned())
     }
 
@@ -194,6 +288,33 @@ mod tests {
         assert_eq!(c.socket_addr().to_string(), "127.0.0.1:3000");
         assert_eq!(c.cors_allowed_origins, vec![DEFAULT_DEV_ORIGIN]);
         assert_eq!(c.log_format, LogFormat::Pretty);
+        assert_eq!(c.database.max_connections, 10);
+    }
+
+    #[test]
+    fn database_urls_are_required_and_never_printed() {
+        assert_eq!(
+            config(&[("CORE_DATABASE_URL", "")]).unwrap_err(),
+            ConfigError::Missing("CORE_DATABASE_URL")
+        );
+        let err = config(&[("STUDIO_DATABASE_URL", "mysql://u:pw@h/db")]).unwrap_err();
+        assert!(!err.to_string().contains("pw"));
+
+        let c = config(&[]).unwrap();
+        assert_eq!(c.database.core_url.expose(), CORE_URL);
+        assert!(!format!("{c:?}").contains("secret"));
+    }
+
+    #[test]
+    fn migration_config_reads_owner_urls() {
+        let m = MigrationConfig::from_lookup(|name| match name {
+            "CORE_MIGRATION_DATABASE_URL" => Some(CORE_URL.to_owned()),
+            "STUDIO_MIGRATION_DATABASE_URL" => Some(STUDIO_URL.to_owned()),
+            _ => None,
+        })
+        .unwrap();
+        assert_eq!(m.studio_url.expose(), STUDIO_URL);
+        assert!(MigrationConfig::from_lookup(|_| None).is_err());
     }
 
     #[test]
@@ -222,6 +343,7 @@ mod tests {
         assert!(config(&[("CORS_ALLOWED_ORIGINS", "*")]).is_err());
         assert!(config(&[("CORS_ALLOWED_ORIGINS", "epitaph.example")]).is_err());
         assert!(config(&[("LOG_FORMAT", "xml")]).is_err());
+        assert!(config(&[("DATABASE_MAX_CONNECTIONS", "0")]).is_err());
     }
 
     #[test]

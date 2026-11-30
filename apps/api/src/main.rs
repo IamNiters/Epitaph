@@ -1,6 +1,9 @@
-use epitaph_api::config::{Config, LogFormat};
+use epitaph_api::adapters::postgres;
+use epitaph_api::config::{Config, LogFormat, MigrationConfig};
 use tokio::net::TcpListener;
 use tracing_subscriber::EnvFilter;
+
+const USAGE: &str = "usage : epitaph-api [serve | migrate]";
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -8,19 +11,46 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // de l'environnement du service.
     let _ = dotenvy::dotenv();
 
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match args
+        .iter()
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .as_slice()
+    {
+        [] | ["serve"] => serve().await,
+        ["migrate"] => migrate().await,
+        _ => {
+            eprintln!("{USAGE}");
+            std::process::exit(2);
+        }
+    }
+}
+
+async fn serve() -> Result<(), Box<dyn std::error::Error>> {
     let config = Config::from_env()?;
     init_tracing(config.log_format);
 
     let addr = config.socket_addr();
     let env = config.env;
+    let app = epitaph_api::app(config)?;
     let listener = TcpListener::bind(addr).await?;
     tracing::info!(%addr, %env, version = env!("CARGO_PKG_VERSION"), "API démarrée");
 
-    axum::serve(listener, epitaph_api::app(config))
+    axum::serve(listener, app)
         .with_graceful_shutdown(shutdown_signal())
         .await?;
 
     tracing::info!("API arrêtée");
+    Ok(())
+}
+
+/// Applique les migrations de toutes les bases avec le rôle propriétaire.
+/// À lancer à chaque déploiement, avant de redémarrer l'API.
+async fn migrate() -> Result<(), Box<dyn std::error::Error>> {
+    init_tracing(LogFormat::Pretty);
+    let config = MigrationConfig::from_env()?;
+    postgres::migrate(&config).await?;
     Ok(())
 }
 

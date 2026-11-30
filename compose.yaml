@@ -1,0 +1,27 @@
+# Services locaux de développement. Mots de passe factices : ne pas réutiliser
+# ce fichier tel quel en production.
+name: epitaph
+
+services:
+  postgres:
+    image: postgres:18.1
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres-dev
+      EPITAPH_OWNER_PASSWORD: owner-dev
+      EPITAPH_API_PASSWORD: api-dev
+    ports:
+      # Exposé uniquement sur la machine locale.
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql
+      - ./deploy/postgres/bootstrap.sql:/epitaph/bootstrap.sql:ro
+      - ./deploy/postgres/docker-init.sh:/docker-entrypoint-initdb.d/10-epitaph.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  postgres-data:
