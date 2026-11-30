@@ -1,0 +1,22 @@
+# Local services for EPITAPH development.
+# Start: docker compose up -d postgres
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: epitaph-postgres
+    environment:
+      POSTGRES_USER: epitaph
+      POSTGRES_PASSWORD: epitaph
+      POSTGRES_DB: epitaph
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - epitaph-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U epitaph -d epitaph"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  epitaph-postgres:
