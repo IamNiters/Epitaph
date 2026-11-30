@@ -1,2 +1,13 @@
 # sqlx checksums migrations byte-for-byte: keep LF on every platform.
 apps/api/migrations/*.sql text eol=lf
+
+# Media are binary: never convert line endings.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.gif binary
+*.avif binary
+*.mp4 binary
+*.webm binary
+*.mov binary

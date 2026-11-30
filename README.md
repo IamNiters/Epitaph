@@ -337,6 +337,7 @@ Pages principales :
 
 **Landing**
 
+- `apps/web/public/graphlab/demo-video-1.mp4` n’est pas une vidéo mais une page HTML (téléchargement raté) : la vidéo de démonstration ne peut pas se lire. Remplacer le fichier.
 - Corrections relevées lors de la revue : bas du « g » coupé dans le titre, pas de menu sous 1 280 px de large, maquette du hero illisible sur mobile, ancres `#app-*` et `#epitaph-studios` sans cible, images chargées depuis Unsplash.
 
 Chaque évolution doit préserver la séparation des responsabilités, la sécurité des comptes éducatifs et la transparence sur les fonctionnalités réellement disponibles.
