@@ -121,7 +121,11 @@ pub async fn delete(db: &PgPool, owner: Uuid, id: Uuid) -> AppResult<Vec<String>
     let mut tx = db.begin().await?;
     let keys: Vec<String> = sqlx::query_scalar(
         "SELECT m.storage_key FROM media m JOIN projects p ON p.id = m.project_id
-         WHERE p.id = $1 AND p.owner_id = $2",
+         WHERE p.id = $1 AND p.owner_id = $2
+         UNION ALL
+         SELECT k FROM documents d JOIN projects p ON p.id = d.project_id,
+             LATERAL (VALUES (d.content_key), (d.thumbnail_key)) AS v(k)
+         WHERE p.id = $1 AND p.owner_id = $2 AND k IS NOT NULL",
     )
     .bind(id)
     .bind(owner)

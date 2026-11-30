@@ -131,6 +131,20 @@ Les tests d'intégration (`tests/api.rs`) jouent les parcours complets sur le vr
 - Types acceptés : png, jpeg, webp, gif, avif, mp4, webm, mov.
 - `Media` = `{ id, projectId, kind: "image" | "video", source: "upload" | "generation", generationJobId, originalFilename, contentType, sizeBytes, createdAt }`
 
+### Documents Layer 🔒
+
+Documents à calques de l'éditeur Layer, rangés dans un projet (propriétaire uniquement). Le contenu (calques, pixels, masques) est un JSON opaque pour l'API.
+
+| Méthode | Route | Corps | Réponse |
+|---|---|---|---|
+| GET / POST | `/projects/{id}/documents` | `{ name, width, height }` | `200 Document[]` / `201 Document` (vide) |
+| GET / PATCH / DELETE | `/documents/{id}` | `{ name?, width?, height? }` | `200 Document` / `204` |
+| GET / PUT | `/documents/{id}/content` | corps brut `application/json` (≤ `MAX_UPLOAD_MB`) | le JSON / `200 Document` |
+| GET / PUT | `/documents/{id}/thumbnail` | corps brut `image/png` (≤ 2 Mo) | l'image / `204` |
+
+- `Document` = `{ id, projectId, name, width, height, contentSize, hasContent, hasThumbnail, createdAt, updatedAt }` ; `width`/`height` entre 1 et 16 384.
+- Chaque enregistrement écrit un nouvel objet puis supprime l'ancien : une sauvegarde interrompue ne corrompt jamais la version précédente.
+
 ### Workflows 🔒
 
 Graphes de nœuds de l'atelier, enregistrés par projet (propriétaire uniquement).

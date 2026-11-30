@@ -1,4 +1,5 @@
 pub mod catalog;
+pub mod documents;
 pub mod education;
 pub mod generations;
 pub mod media;

@@ -965,3 +965,191 @@ async fn workflows_are_saved_per_project(db: PgPool) {
         StatusCode::NOT_FOUND
     );
 }
+
+// --- Layer studio documents ----------------------------------------------------
+
+#[sqlx::test]
+async fn documents_store_content_and_thumbnail(db: PgPool) {
+    let app = spawn_app(db, None, |_| {}).await;
+    let alice = app.signup("doc@example.com").await;
+    let eve = app.signup("doc-eve@example.com").await;
+    let project = app.project(&alice, "Retouches").await;
+
+    let bad = app
+        .post(
+            &format!("/api/v1/projects/{project}/documents"),
+            &alice,
+            json!({"name": "x", "width": 0, "height": 10}),
+        )
+        .await;
+    assert_eq!(bad.status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    let created = app
+        .post(
+            &format!("/api/v1/projects/{project}/documents"),
+            &alice,
+            json!({"name": "Affiche", "width": 1200, "height": 800}),
+        )
+        .await;
+    assert_eq!(created.status, StatusCode::CREATED);
+    let doc = id(&created.json());
+    assert_eq!(created.json()["hasContent"], false);
+    assert_eq!(
+        app.get(&format!("/api/v1/documents/{doc}/content"), &alice)
+            .await
+            .status,
+        StatusCode::NOT_FOUND
+    );
+
+    let put = |cookie: &str, path: String, ct: &str, body: Vec<u8>| {
+        let req = Request::put(path)
+            .header(header::COOKIE, cookie)
+            .header(header::CONTENT_TYPE, ct)
+            .body(Body::from(body))
+            .unwrap();
+        app.send(req)
+    };
+    let content = br#"{"version":1,"layers":[]}"#.to_vec();
+    let saved = put(
+        &alice,
+        format!("/api/v1/documents/{doc}/content"),
+        "application/json",
+        content.clone(),
+    )
+    .await;
+    assert_eq!(saved.status, StatusCode::OK, "{:?}", saved.json());
+    assert_eq!(saved.json()["hasContent"], true);
+    assert_eq!(saved.json()["contentSize"], content.len());
+    let first_key: Option<String> = sqlx::query_scalar("SELECT content_key FROM documents")
+        .fetch_one(&app.state.db)
+        .await
+        .unwrap();
+
+    // Saving again replaces the blob and removes the previous one.
+    let v2 = br#"{"version":1,"layers":[{"id":"a"}]}"#.to_vec();
+    put(
+        &alice,
+        format!("/api/v1/documents/{doc}/content"),
+        "application/json",
+        v2.clone(),
+    )
+    .await;
+    assert_eq!(
+        app.get(&format!("/api/v1/documents/{doc}/content"), &alice)
+            .await
+            .bytes,
+        v2
+    );
+    assert!(app
+        .state
+        .storage
+        .get_stream(&first_key.unwrap())
+        .await
+        .is_err());
+
+    assert_eq!(
+        put(
+            &alice,
+            format!("/api/v1/documents/{doc}/content"),
+            "text/plain",
+            v2.clone()
+        )
+        .await
+        .status,
+        StatusCode::UNSUPPORTED_MEDIA_TYPE
+    );
+    assert_eq!(
+        put(
+            &alice,
+            format!("/api/v1/documents/{doc}/thumbnail"),
+            "image/png",
+            PNG.to_vec()
+        )
+        .await
+        .status,
+        StatusCode::NO_CONTENT
+    );
+    let thumb = app
+        .get(&format!("/api/v1/documents/{doc}/thumbnail"), &alice)
+        .await;
+    assert_eq!(thumb.bytes, PNG);
+    assert_eq!(thumb.headers[header::CONTENT_TYPE], "image/png");
+
+    let renamed = app
+        .call(
+            Method::PATCH,
+            &format!("/api/v1/documents/{doc}"),
+            Some(&alice),
+            Some(json!({"name": "Affiche v2", "width": 600})),
+        )
+        .await
+        .json();
+    assert_eq!(
+        (
+            renamed["name"].as_str(),
+            renamed["width"].as_i64(),
+            renamed["height"].as_i64()
+        ),
+        (Some("Affiche v2"), Some(600), Some(800))
+    );
+
+    // Isolation.
+    assert_eq!(
+        app.get(&format!("/api/v1/documents/{doc}"), &eve)
+            .await
+            .status,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        app.get(&format!("/api/v1/documents/{doc}/content"), &eve)
+            .await
+            .status,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        put(
+            &eve,
+            format!("/api/v1/documents/{doc}/content"),
+            "application/json",
+            v2.clone()
+        )
+        .await
+        .status,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        app.get(&format!("/api/v1/projects/{project}/documents"), &eve)
+            .await
+            .status,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        app.get(&format!("/api/v1/projects/{project}/documents"), &alice)
+            .await
+            .json()
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+
+    // Deleting the project removes document blobs too.
+    let keys: Vec<Option<String>> =
+        sqlx::query_scalar("SELECT unnest(ARRAY[content_key, thumbnail_key]) FROM documents")
+            .fetch_all(&app.state.db)
+            .await
+            .unwrap();
+    app.call(
+        Method::DELETE,
+        &format!("/api/v1/projects/{project}"),
+        Some(&alice),
+        None,
+    )
+    .await;
+    for key in keys.into_iter().flatten() {
+        assert!(
+            app.state.storage.get_stream(&key).await.is_err(),
+            "blob {key} should be gone"
+        );
+    }
+}

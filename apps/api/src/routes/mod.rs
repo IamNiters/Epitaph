@@ -1,5 +1,6 @@
 mod auth;
 mod catalog;
+mod documents;
 mod education;
 mod generations;
 mod health;
@@ -46,6 +47,27 @@ pub fn router(state: AppState) -> Router {
             ),
         )
         .route("/media/{id}", get(media::get).delete(media::delete))
+        // Layer studio documents
+        .route(
+            "/projects/{id}/documents",
+            get(documents::list).post(documents::create),
+        )
+        .route(
+            "/documents/{id}",
+            get(documents::get)
+                .patch(documents::update)
+                .delete(documents::delete),
+        )
+        .route(
+            "/documents/{id}/content",
+            get(documents::get_content)
+                .put(documents::put_content)
+                .layer(DefaultBodyLimit::max(state.config.max_upload_bytes)),
+        )
+        .route(
+            "/documents/{id}/thumbnail",
+            get(documents::get_thumbnail).put(documents::put_thumbnail),
+        )
         .route(
             "/projects/{id}/workflows",
             get(workflows::list).post(workflows::create),
