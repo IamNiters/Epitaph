@@ -1,24 +1,8 @@
-mod adapters;
-mod auth;
-mod config;
-mod error;
-mod extract;
-mod modules;
-mod routes;
-mod state;
-
-use std::{sync::Arc, time::Duration};
+use std::net::SocketAddr;
 
 use anyhow::Context;
-use sqlx::postgres::PgPoolOptions;
+use epitaph_api::{build_state, config::Config, connect_db, router, worker};
 use tracing_subscriber::EnvFilter;
-
-use crate::{
-    adapters::{ai::NoProvider, storage::LocalStorage},
-    auth::jwt::JwtKeys,
-    config::Config,
-    state::AppState,
-};
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -33,41 +17,27 @@ async fn main() -> anyhow::Result<()> {
         .init();
 
     let config = Config::from_env()?;
+    let db = connect_db(&config).await?;
+    let state = build_state(config, db, None, None).await?;
 
-    let db = PgPoolOptions::new()
-        .max_connections(10)
-        .acquire_timeout(Duration::from_secs(5))
-        .connect(&config.database_url)
-        .await
-        .context("cannot connect to PostgreSQL; is it running? (docker compose up -d postgres)")?;
-    sqlx::migrate!("./migrations")
-        .run(&db)
-        .await
-        .context("database migration failed")?;
-
-    let storage = LocalStorage::new(config.storage_dir.clone()).await?;
-    tracing::info!(dir = %storage.root().display(), "media storage ready");
-
-    let state = AppState {
-        jwt: Arc::new(JwtKeys::new(&config.jwt_secret, config.jwt_ttl_hours)),
-        storage: Arc::new(storage),
-        ai: Arc::new(NoProvider),
-        db,
-        config: Arc::new(config),
-    };
+    let worker = worker::spawn(state.clone());
 
     let addr = state.config.addr;
-    let app = routes::router(state);
+    let app = router(state);
     let listener = tokio::net::TcpListener::bind(addr)
         .await
         .with_context(|| format!("cannot bind {addr}"))?;
     tracing::info!("EPITAPH API listening on http://{addr}");
 
-    axum::serve(listener, app)
-        .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
-            tracing::info!("shutting down");
-        })
-        .await?;
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .with_graceful_shutdown(async {
+        let _ = tokio::signal::ctrl_c().await;
+        tracing::info!("shutting down");
+    })
+    .await?;
+    worker.abort();
     Ok(())
 }

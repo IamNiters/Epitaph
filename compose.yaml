@@ -1,5 +1,8 @@
 # Local services for EPITAPH development.
-# Start: docker compose up -d postgres
+#   docker compose up -d --wait            # PostgreSQL + S3 (SeaweedFS)
+#   docker compose up -d --wait postgres   # PostgreSQL only (local file storage)
+name: epitaph
+
 services:
   postgres:
     image: postgres:17-alpine
@@ -18,5 +21,42 @@ services:
       timeout: 3s
       retries: 10
 
+  # S3-compatible object storage (SeaweedFS). Endpoint: http://127.0.0.1:8333
+  # Credentials and bucket match apps/api/.env.example (S3_* variables).
+  s3:
+    image: chrislusf/seaweedfs:3.97
+    container_name: epitaph-s3
+    command: server -dir=/data -s3 -s3.port=8333 -s3.config=/etc/seaweedfs/s3.json -master.volumeSizeLimitMB=1024
+    configs:
+      - source: s3-identities
+        target: /etc/seaweedfs/s3.json
+    ports:
+      - "127.0.0.1:8333:8333"
+    volumes:
+      - epitaph-s3:/data
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8333/healthz || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # One-shot: creates the private bucket used by the API.
+  s3-init:
+    image: chrislusf/seaweedfs:3.97
+    container_name: epitaph-s3-init
+    depends_on:
+      s3:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "-c", "echo 's3.bucket.create -name epitaph-media' | weed shell -master=s3:9333"]
+    restart: "no"
+
+configs:
+  s3-identities:
+    content: |
+      {"identities": [{"name": "epitaph",
+        "credentials": [{"accessKey": "epitaph", "secretKey": "epitaph-secret"}],
+        "actions": ["Admin", "Read", "List", "Tagging", "Write"]}]}
+
 volumes:
   epitaph-postgres:
+  epitaph-s3:

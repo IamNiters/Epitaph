@@ -4,7 +4,7 @@ use axum::{
     http::{header, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
 };
-use tokio_util::io::ReaderStream;
+use futures::TryStreamExt;
 use uuid::Uuid;
 
 use crate::{
@@ -21,7 +21,7 @@ pub async fn list(
     auth: AuthUser,
     Path(project_id): Path<Uuid>,
 ) -> AppResult<Json<Vec<media::Media>>> {
-    projects::ensure_owned(&state.db, auth.id, project_id).await?;
+    projects::ensure_readable(&state.db, auth.id, project_id).await?;
     Ok(Json(
         media::list_for_project(&state.db, auth.id, project_id).await?,
     ))
@@ -36,7 +36,7 @@ pub async fn upload(
 ) -> AppResult<(StatusCode, Json<media::Media>)> {
     projects::ensure_owned(&state.db, auth.id, project_id).await?;
 
-    while let Some(mut field) = multipart
+    while let Some(field) = multipart
         .next_field()
         .await
         .map_err(|e| AppError::Validation(format!("invalid multipart body: {e}")))?
@@ -60,10 +60,14 @@ pub async fn upload(
         let key = id.to_string();
         let size = state
             .storage
-            .write_field(&key, &mut field, state.config.max_upload_bytes)
+            .put_stream(
+                &key,
+                field.map_err(|e| e.to_string()),
+                state.config.max_upload_bytes as u64,
+            )
             .await?;
         if size == 0 {
-            state.storage.delete(&key).await?;
+            state.storage.delete_many([key]).await;
             return Err(AppError::Validation("uploaded file is empty".into()));
         }
 
@@ -74,6 +78,8 @@ pub async fn upload(
                 project_id,
                 owner_id: auth.id,
                 kind,
+                source: "upload",
+                generation_job_id: None,
                 original_filename: &filename,
                 content_type: &content_type,
                 size_bytes: size as i64,
@@ -84,7 +90,7 @@ pub async fn upload(
         let record = match record {
             Ok(r) => r,
             Err(e) => {
-                let _ = state.storage.delete(&key).await;
+                state.storage.delete_many([key]).await;
                 return Err(e);
             }
         };
@@ -103,20 +109,20 @@ pub async fn get(
     auth: AuthUser,
     Path(id): Path<Uuid>,
 ) -> AppResult<Json<media::Media>> {
-    Ok(Json(media::find(&state.db, auth.id, id).await?))
+    Ok(Json(media::find_readable(&state.db, auth.id, id).await?))
 }
 
-/// `GET /api/v1/media/{id}/content` — streams the stored file.
+/// `GET /api/v1/media/{id}/content` — streams the stored file. The session
+/// cookie is sent automatically, so `<img src>` / `<video src>` work directly.
 pub async fn content(
     State(state): State<AppState>,
     auth: AuthUser,
     Path(id): Path<Uuid>,
 ) -> AppResult<Response> {
-    let record = media::find(&state.db, auth.id, id).await?;
-    let file = state.storage.open(&record.storage_key).await?;
-    let body = Body::from_stream(ReaderStream::new(file));
+    let record = media::find_readable(&state.db, auth.id, id).await?;
+    let stream = state.storage.get_stream(&record.storage_key).await?;
 
-    let mut response = body.into_response();
+    let mut response = Body::from_stream(stream).into_response();
     let headers = response.headers_mut();
     headers.insert(
         header::CONTENT_TYPE,
@@ -144,16 +150,14 @@ pub async fn content(
     Ok(response)
 }
 
-/// `DELETE /api/v1/media/{id}`
+/// `DELETE /api/v1/media/{id}` — owner only.
 pub async fn delete(
     State(state): State<AppState>,
     auth: AuthUser,
     Path(id): Path<Uuid>,
 ) -> AppResult<StatusCode> {
-    let record = media::delete(&state.db, auth.id, id).await?;
-    if let Err(e) = state.storage.delete(&record.storage_key).await {
-        tracing::warn!(error = ?e, key = record.storage_key, "could not remove media file");
-    }
+    let key = media::delete(&state.db, auth.id, id).await?;
+    state.storage.delete_many([key]).await;
     Ok(StatusCode::NO_CONTENT)
 }
 

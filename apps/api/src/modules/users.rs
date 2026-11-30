@@ -85,3 +85,27 @@ pub async fn update_profile(
     .await?
     .ok_or(AppError::Unauthorized)
 }
+
+pub async fn id_by_email(db: &PgPool, email: &str) -> AppResult<Option<Uuid>> {
+    Ok(sqlx::query_scalar("SELECT id FROM users WHERE email = $1")
+        .bind(email)
+        .fetch_optional(db)
+        .await?)
+}
+
+pub async fn password_hash(db: &PgPool, id: Uuid) -> AppResult<String> {
+    sqlx::query_scalar("SELECT password_hash FROM users WHERE id = $1")
+        .bind(id)
+        .fetch_optional(db)
+        .await?
+        .ok_or(AppError::Unauthorized)
+}
+
+pub async fn set_password(db: &PgPool, id: Uuid, password_hash: &str) -> AppResult<()> {
+    sqlx::query("UPDATE users SET password_hash = $2, updated_at = now() WHERE id = $1")
+        .bind(id)
+        .bind(password_hash)
+        .execute(db)
+        .await?;
+    Ok(())
+}

@@ -1,35 +1,37 @@
-use axum::{extract::State, Json};
-use serde_json::{json, Value};
+use axum::extract::State;
+use serde::Serialize;
 
-use crate::state::AppState;
+use crate::{
+    extract::Json,
+    modules::catalog::{ModelSpec, MODELS},
+    state::AppState,
+};
 
-/// `GET /api/v1/catalog/models` — model categories the platform is designed
-/// around. `available` reflects whether a provider is actually configured;
-/// nothing is reported as available when it is not.
-pub async fn models(State(state): State<AppState>) -> Json<Value> {
-    let provider = state.ai.name();
-    let available = provider.is_some();
-    Json(json!({
-        "provider": provider,
-        "categories": [
-            {
-                "id": "image",
-                "label": "Image generation",
-                "description": "Create images from a text prompt.",
-                "available": available,
-            },
-            {
-                "id": "video",
-                "label": "Video generation",
-                "description": "Create short clips or animate still images.",
-                "available": available,
-            },
-            {
-                "id": "upscale",
-                "label": "Enhancement",
-                "description": "Upscale and enhance existing images.",
-                "available": available,
-            }
-        ]
-    }))
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelView {
+    #[serde(flatten)]
+    spec: &'static ModelSpec,
+    /// True only when a configured provider actually serves this model.
+    available: bool,
+}
+
+#[derive(Serialize)]
+pub struct CatalogResponse {
+    provider: Option<&'static str>,
+    models: Vec<ModelView>,
+}
+
+/// `GET /api/v1/catalog/models`
+pub async fn models(State(state): State<AppState>) -> Json<CatalogResponse> {
+    Json(CatalogResponse {
+        provider: state.ai.name(),
+        models: MODELS
+            .iter()
+            .map(|spec| ModelView {
+                spec,
+                available: state.ai.name().is_some() && state.ai.supports(spec.id),
+            })
+            .collect(),
+    })
 }

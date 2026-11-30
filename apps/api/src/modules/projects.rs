@@ -9,6 +9,7 @@ use crate::error::{AppError, AppResult};
 #[serde(rename_all = "camelCase")]
 pub struct Project {
     pub id: Uuid,
+    pub owner_id: Uuid,
     pub name: String,
     pub description: String,
     pub media_count: i64,
@@ -16,10 +17,22 @@ pub struct Project {
     pub updated_at: DateTime<Utc>,
 }
 
-const SELECT: &str = "SELECT p.id, p.name, p.description,
+const SELECT: &str = "SELECT p.id, p.owner_id, p.name, p.description,
         (SELECT COUNT(*) FROM media m WHERE m.project_id = p.id) AS media_count,
         p.created_at, p.updated_at
     FROM projects p";
+
+/// SQL predicate: user `$n` may read project `p` — they own it, or they
+/// teach a class where it was submitted for an assignment.
+pub fn can_read(param: u8) -> String {
+    format!(
+        "(p.owner_id = ${param} OR EXISTS (
+            SELECT 1 FROM submissions s
+            JOIN assignments a ON a.id = s.assignment_id
+            JOIN class_members cm ON cm.class_id = a.class_id
+            WHERE s.project_id = p.id AND cm.user_id = ${param} AND cm.role = 'teacher'))"
+    )
+}
 
 pub async fn list(db: &PgPool, owner: Uuid) -> AppResult<Vec<Project>> {
     Ok(sqlx::query_as(&format!(
@@ -30,29 +43,38 @@ pub async fn list(db: &PgPool, owner: Uuid) -> AppResult<Vec<Project>> {
     .await?)
 }
 
-pub async fn find(db: &PgPool, owner: Uuid, id: Uuid) -> AppResult<Project> {
-    sqlx::query_as(&format!("{SELECT} WHERE p.id = $1 AND p.owner_id = $2"))
+/// Read access (owner or reviewing teacher).
+pub async fn find_readable(db: &PgPool, user: Uuid, id: Uuid) -> AppResult<Project> {
+    sqlx::query_as(&format!("{SELECT} WHERE p.id = $1 AND {}", can_read(2)))
         .bind(id)
-        .bind(owner)
+        .bind(user)
         .fetch_optional(db)
         .await?
         .ok_or(AppError::NotFound)
 }
 
+pub async fn ensure_readable(db: &PgPool, user: Uuid, id: Uuid) -> AppResult<()> {
+    let ok: bool = sqlx::query_scalar(&format!(
+        "SELECT EXISTS(SELECT 1 FROM projects p WHERE p.id = $1 AND {})",
+        can_read(2)
+    ))
+    .bind(id)
+    .bind(user)
+    .fetch_one(db)
+    .await?;
+    ok.then_some(()).ok_or(AppError::NotFound)
+}
+
 /// Ensures the project exists and belongs to `owner` (404 otherwise, so
 /// other users' project ids are not disclosed).
 pub async fn ensure_owned(db: &PgPool, owner: Uuid, id: Uuid) -> AppResult<()> {
-    let exists: bool =
+    let ok: bool =
         sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM projects WHERE id = $1 AND owner_id = $2)")
             .bind(id)
             .bind(owner)
             .fetch_one(db)
             .await?;
-    if exists {
-        Ok(())
-    } else {
-        Err(AppError::NotFound)
-    }
+    ok.then_some(()).ok_or(AppError::NotFound)
 }
 
 pub async fn create(db: &PgPool, owner: Uuid, name: &str, description: &str) -> AppResult<Project> {
@@ -64,7 +86,7 @@ pub async fn create(db: &PgPool, owner: Uuid, name: &str, description: &str) -> 
         .bind(description)
         .execute(db)
         .await?;
-    find(db, owner, id).await
+    find_readable(db, owner, id).await
 }
 
 pub async fn update(
@@ -90,7 +112,7 @@ pub async fn update(
     if result.rows_affected() == 0 {
         return Err(AppError::NotFound);
     }
-    find(db, owner, id).await
+    find_readable(db, owner, id).await
 }
 
 /// Deletes the project and returns the storage keys of its media so the

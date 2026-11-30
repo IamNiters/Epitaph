@@ -1,24 +1,36 @@
 # EPITAPH API
 
-API REST Rust / Axum. PostgreSQL pour les données, système de fichiers local pour les médias (adaptateur remplaçable par S3 plus tard).
+API REST Rust / Axum : comptes (sessions par cookie httpOnly), projets et médias, génération IA via KIE, espaces éducatifs (organisations, classes, devoirs, rendus). PostgreSQL pour les données ; stockage des médias sur disque local ou S3.
 
 ## Démarrage local
 
-Prérequis : Rust ≥ 1.80, Docker (pour PostgreSQL).
+Prérequis : Rust ≥ 1.80, Docker.
 
 ```bash
-# depuis la racine du dépôt
-docker compose up -d --wait postgres
+# depuis la racine du dépôt : PostgreSQL + stockage S3 (SeaweedFS) + création du bucket
+docker compose up -d --wait
 
 cd apps/api
 cp .env.example .env        # valeurs locales, aucune vraie clé
 cargo run                   # migrations appliquées automatiquement au démarrage
 ```
 
-L'API écoute sur `http://127.0.0.1:3000`. Vérification : `curl http://127.0.0.1:3000/health`.
+L'API écoute sur `http://127.0.0.1:3000` ; `curl http://127.0.0.1:3000/health` indique l'état de la base, du stockage et du fournisseur IA.
 
-Commandes utiles : `cargo test`, `cargo clippy --all-targets`, `cargo fmt`.
-Réinitialiser la base : `docker compose down -v` puis relancer.
+- **Stockage** : `STORAGE_BACKEND=local` (défaut, fichiers dans `./data/uploads`) ou `s3` (les variables `S3_*` de `.env.example` pointent déjà vers le service S3 local).
+- **Génération IA** : renseigner `KIE_API_KEY` (clé créée sur https://kie.ai/api-key). Sans clé, le catalogue indique `available: false` et la génération répond `503` — rien n'est simulé.
+- **Emails** : aucun transport n'est branché. En développement, le lien de réinitialisation de mot de passe est écrit dans les logs de l'API.
+
+Réinitialiser les données locales : `docker compose down -v`.
+
+## Tests
+
+```bash
+cargo test                       # tests unitaires + intégration
+cargo clippy --all-targets
+```
+
+Les tests d'intégration (`tests/api.rs`) jouent les parcours complets sur le vrai routeur et une vraie base : chaque test crée sa propre base temporaire, à partir de `DATABASE_URL` (lu dans `.env`). PostgreSQL doit donc tourner. Ils utilisent un fournisseur IA factice ; aucun appel n'est fait à KIE.
 
 ## Configuration (`.env`)
 
@@ -27,18 +39,25 @@ Réinitialiser la base : `docker compose down -v` puis relancer.
 | `APP_ENV` | `development` | `development` ou `production` |
 | `API_HOST` / `API_PORT` | `127.0.0.1` / `3000` | Adresse d'écoute |
 | `DATABASE_URL` | — (requis) | Connexion PostgreSQL |
-| `JWT_SECRET` | — (requis, ≥ 32 car.) | Signature des jetons. Le placeholder est refusé en production |
-| `JWT_TTL_HOURS` | `168` | Durée de validité d'un jeton |
-| `CORS_ALLOWED_ORIGINS` | `http://127.0.0.1:5173,http://localhost:5173` | Origines du front autorisées |
-| `STORAGE_DIR` | `./data/uploads` | Dossier des médias importés |
+| `PUBLIC_APP_URL` | `http://127.0.0.1:5173` | URL du front, pour les liens envoyés aux utilisateurs |
+| `SESSION_TTL_HOURS` | `336` (14 j) | Durée d'une session |
+| `COOKIE_SECURE` | `true` en production | Ajoute `Secure` au cookie (HTTPS obligatoire) |
+| `CORS_ALLOWED_ORIGINS` | `http://127.0.0.1:5173,http://localhost:5173` | Origines du front autorisées (CORS + écritures avec cookie) |
+| `AUTH_RATE_LIMIT_PER_MINUTE` | `10` | Requêtes/min/IP sur login, inscription, mots de passe, liste d'attente, code de classe |
+| `STORAGE_BACKEND` | `local` | `local` ou `s3` |
+| `STORAGE_DIR` | `./data/uploads` | Dossier des médias (`local`) |
+| `S3_ENDPOINT`, `S3_BUCKET`, `S3_REGION`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | — | Stockage `s3` (AWS S3, R2, SeaweedFS…) |
 | `MAX_UPLOAD_MB` | `50` | Taille max d'un fichier importé |
+| `KIE_API_KEY` | vide | Active la génération via KIE |
+| `KIE_API_BASE_URL` | `https://api.kie.ai` | |
+| `GENERATION_POLL_SECONDS` | `5` | Intervalle de suivi des générations |
 | `RUST_LOG` | `epitaph_api=debug,tower_http=info,info` | Niveau de logs |
 
 ## Conventions
 
-- Préfixe : `/api/v1` (sauf `/health`).
-- JSON en **camelCase**, dates ISO 8601 UTC, identifiants UUID.
-- Authentification : `Authorization: Bearer <token>` (jeton obtenu via register/login).
+- Préfixe `/api/v1` (sauf `/health`). JSON en **camelCase**, dates ISO 8601 UTC, identifiants UUID.
+- **Authentification par cookie** `epitaph_session` (`HttpOnly`, `SameSite=Lax`), posé par register/login. Le front n'a jamais accès au jeton : il suffit d'envoyer les requêtes avec `credentials: "include"` (ou via le proxy Vite, voir plus bas). Les balises `<img src>` / `<video src>` vers `/media/{id}/content` fonctionnent directement.
+- **Protection CSRF** : toute écriture (POST/PUT/PATCH/DELETE) venant d'une page dont l'origine n'est pas dans `CORS_ALLOWED_ORIGINS` est refusée (`403`).
 - Erreurs, toujours au même format :
 
 ```json
@@ -48,87 +67,125 @@ Réinitialiser la base : `docker compose down -v` puis relancer.
 | HTTP | `code` |
 |---|---|
 | 401 | `unauthorized`, `invalid_credentials` |
-| 404 | `not_found` (aussi pour une ressource d'un autre utilisateur ou un id mal formé) |
+| 403 | `forbidden` (membre sans le bon rôle, origine refusée) |
+| 404 | `not_found` (aussi pour une ressource à laquelle on n'a pas accès, ou un id mal formé) |
 | 409 | `conflict` |
 | 413 | `payload_too_large` |
 | 415 | `unsupported_media_type` |
 | 422 | `validation_error` |
+| 429 | `rate_limited` (en-tête `Retry-After`) |
+| 502 | `provider_error`, `provider_insufficient_credits` (fournisseur IA) |
 | 503 | `service_unavailable` |
 | 500 | `internal_error` (détail uniquement dans les logs serveur) |
 
 ## Endpoints
 
-🔒 = jeton requis.
+🔒 = session requise. ⏱ = limité en débit.
 
 ### Santé
 
 | Méthode | Route | Réponse |
 |---|---|---|
-| GET | `/health` | `200 { status, version, environment, checks: { database, aiProvider } }` — `503` si la base est injoignable |
+| GET | `/health` | `200 { status, version, environment, checks: { database, storage: { backend, status }, aiProvider } }` — `503` si une dépendance est en panne |
 
-### Authentification
+### Compte
 
 | Méthode | Route | Corps | Réponse |
 |---|---|---|---|
-| POST | `/api/v1/auth/register` | `{ email, password, displayName, role? }` | `201 AuthResponse` |
-| POST | `/api/v1/auth/login` | `{ email, password }` | `200 AuthResponse` |
-| GET 🔒 | `/api/v1/auth/me` | — | `200 User` |
-| PATCH 🔒 | `/api/v1/auth/me` | `{ displayName?, role? }` | `200 User` |
+| POST ⏱ | `/auth/register` | `{ email, password, displayName, role? }` | `201 { user, expiresAt }` + cookie |
+| POST ⏱ | `/auth/login` | `{ email, password }` | `200 { user, expiresAt }` + cookie |
+| POST | `/auth/logout` | — | `204`, efface le cookie |
+| POST 🔒 | `/auth/logout-all` | — | `204`, ferme toutes les sessions |
+| GET 🔒 | `/auth/me` | — | `200 User` |
+| PATCH 🔒 | `/auth/me` | `{ displayName?, role? }` | `200 User` |
+| POST 🔒⏱ | `/auth/password/change` | `{ currentPassword, newPassword }` | `204`, ferme les autres sessions |
+| POST ⏱ | `/auth/password/forgot` | `{ email }` | `202` (identique que l'email existe ou non) |
+| POST ⏱ | `/auth/password/reset` | `{ token, newPassword }` | `204`, ferme toutes les sessions |
 
-- `password` : 8 à 128 caractères. `displayName` : 1 à 80. `role` : `student` \| `teacher` \| `creator` (défaut `creator`).
-- `AuthResponse` = `{ token, tokenType: "Bearer", expiresAt, user: User }`
+- `password` : 8 à 128 caractères. `displayName` : 1 à 80. `role` : `student` \| `teacher` \| `creator` (défaut `creator`), information de profil uniquement.
 - `User` = `{ id, email, displayName, role, createdAt, updatedAt }`
+- Le lien de réinitialisation a la forme `PUBLIC_APP_URL/reset-password?token=…` (valable 1 h, usage unique) : la page front correspondante lit `token` et appelle `/auth/password/reset`.
 
 ### Projets 🔒
 
 | Méthode | Route | Corps | Réponse |
 |---|---|---|---|
-| GET | `/api/v1/projects` | — | `200 Project[]` (plus récents d'abord) |
-| POST | `/api/v1/projects` | `{ name, description? }` | `201 Project` |
-| GET | `/api/v1/projects/{id}` | — | `200 Project` |
-| PATCH | `/api/v1/projects/{id}` | `{ name?, description? }` | `200 Project` |
-| DELETE | `/api/v1/projects/{id}` | — | `204` (supprime aussi ses médias) |
+| GET | `/projects` | — | `200 Project[]` (mes projets, plus récents d'abord) |
+| POST | `/projects` | `{ name, description? }` | `201 Project` |
+| GET | `/projects/{id}` | — | `200 Project` |
+| PATCH | `/projects/{id}` | `{ name?, description? }` | `200 Project` |
+| DELETE | `/projects/{id}` | — | `204` (supprime aussi ses médias) |
 
-`Project` = `{ id, name, description, mediaCount, createdAt, updatedAt }` — `name` 1 à 120 car., `description` ≤ 2000.
+`Project` = `{ id, ownerId, name, description, mediaCount, createdAt, updatedAt }`. Un enseignant peut **lire** (jamais modifier) un projet rendu pour un devoir de sa classe.
 
 ### Médias 🔒
 
 | Méthode | Route | Corps | Réponse |
 |---|---|---|---|
-| GET | `/api/v1/projects/{id}/media` | — | `200 Media[]` |
-| POST | `/api/v1/projects/{id}/media` | `multipart/form-data`, champ `file` | `201 Media` |
-| GET | `/api/v1/media/{id}` | — | `200 Media` |
-| GET | `/api/v1/media/{id}/content` | — | le fichier (bon `Content-Type`) |
-| DELETE | `/api/v1/media/{id}` | — | `204` |
+| GET | `/projects/{id}/media` | — | `200 Media[]` |
+| POST | `/projects/{id}/media` | `multipart/form-data`, champ `file` | `201 Media` |
+| GET | `/media/{id}` | — | `200 Media` |
+| GET | `/media/{id}/content` | — | le fichier (bon `Content-Type`) |
+| DELETE | `/media/{id}` | — | `204` |
 
-- Types acceptés : `image/png`, `image/jpeg`, `image/webp`, `image/gif`, `image/avif`, `video/mp4`, `video/webm`, `video/quicktime`.
-- `Media` = `{ id, projectId, kind: "image" | "video", originalFilename, contentType, sizeBytes, createdAt }`
-- `/content` exige le jeton : une balise `<img src>` ne peut pas l'envoyer, il faut récupérer le fichier en `fetch` puis utiliser `URL.createObjectURL(blob)` (voir l'exemple plus bas).
+- Types acceptés : png, jpeg, webp, gif, avif, mp4, webm, mov.
+- `Media` = `{ id, projectId, kind: "image" | "video", source: "upload" | "generation", generationJobId, originalFilename, contentType, sizeBytes, createdAt }`
 
-### Catalogue et génération
+### Génération IA
 
 | Méthode | Route | Corps | Réponse |
 |---|---|---|---|
-| GET | `/api/v1/catalog/models` | — | `200 { provider, categories: [{ id, label, description, available }] }` |
-| POST 🔒 | `/api/v1/generations` | `{ kind: "image" \| "video" \| "upscale", model, prompt, projectId? }` | `202 GenerationJob` |
-| GET 🔒 | `/api/v1/generations` | — | `200 GenerationJob[]` |
-| GET 🔒 | `/api/v1/generations/{id}` | — | `200 GenerationJob` |
+| GET | `/catalog/models` | — | `200 { provider, models: Model[] }` |
+| POST 🔒 | `/generations` | `{ model, prompt, projectId, options? }` | `202 Job` |
+| GET 🔒 | `/generations?projectId=` | — | `200 Job[]` |
+| GET 🔒 | `/generations/{id}` | — | `200 Job` (avec `outputs: Media[]`) |
 
-**Aucun fournisseur IA n'est branché pour l'instant** : le catalogue renvoie `available: false`, et `POST /generations` répond `503 service_unavailable`. Rien n'est simulé. Le front peut s'appuyer sur `available` pour afficher l'état « bientôt disponible ». Brancher un fournisseur = implémenter le trait `GenerationProvider` dans `src/adapters/ai.rs`.
+- `Model` = `{ id, kind, label, description, promptRequired, options: [{ name, values, default, required }], available }`. Le front construit son formulaire à partir de `options` et grise les modèles `available: false`.
+- Modèles : `flux-kontext-pro`, `flux-kontext-max`, `gpt-4o-image` (image) ; `veo3-fast`, `veo3-quality` (vidéo) ; `image-upscale` (option `imageUrl` : URL **publique** de l'image).
+- `Job` = `{ id, projectId, kind, model, prompt, options, status: "queued" | "running" | "succeeded" | "failed", error, provider, createdAt, updatedAt, outputs }`
+- Parcours : `POST` → `202` avec `status: "running"` → interroger `GET /generations/{id}` toutes les 3 à 5 s → `succeeded` : les fichiers sont copiés dans le projet (`outputs`, et `GET /projects/{id}/media`) ; `failed` : raison dans `error`. Une vidéo peut prendre plusieurs minutes ; abandon au bout de 45 min.
+- Les URL de KIE expirent après 14 jours : le serveur télécharge donc les résultats dans notre stockage. Le navigateur ne voit jamais la clé KIE.
 
-`GenerationJob` = `{ id, projectId, kind, model, prompt, status: "queued" | "running" | "succeeded" | "failed", error, createdAt, updatedAt }`
+### Espaces éducatifs 🔒
+
+Rôles d'organisation : `owner`, `admin` (gèrent membres et classes), `teacher` (crée des classes), `student`. Rôles de classe : `teacher`, `student` ; les `owner`/`admin` de l'organisation sont enseignants de toutes ses classes.
+
+| Méthode | Route | Corps | Qui |
+|---|---|---|---|
+| GET / POST | `/organizations` | `{ name }` | tous (le créateur devient `owner`) |
+| GET / PATCH / DELETE | `/organizations/{id}` | `{ name }` | membres / owner+admin / owner |
+| GET / POST | `/organizations/{id}/members` | `{ email, role }` | owner, admin, teacher (lecture) ; owner, admin (ajout) |
+| PATCH / DELETE | `/organizations/{id}/members/{userId}` | `{ role }` | owner, admin ; chacun peut se retirer (le dernier owner ne peut pas partir) |
+| POST | `/organizations/{id}/classes` | `{ name, description? }` | owner, admin, teacher |
+| GET | `/classes?organizationId=` | — | mes classes |
+| POST ⏱ | `/classes/join` | `{ joinCode }` | tous (rejoint comme `student`) |
+| GET / PATCH / DELETE | `/classes/{id}` | `{ name?, description?, archived? }` | membres / enseignants |
+| POST | `/classes/{id}/join-code` | — | enseignants (nouveau code) |
+| GET / POST | `/classes/{id}/members` | `{ email, role }` | membres / enseignants |
+| DELETE | `/classes/{id}/members/{userId}` | — | enseignants ; un élève peut partir |
+| GET / POST | `/classes/{id}/assignments` | `{ title, instructions?, dueAt? }` | membres / enseignants |
+| GET / PATCH / DELETE | `/assignments/{id}` | `{ title?, instructions?, dueAt? }` (`dueAt: null` retire l'échéance) | membres / enseignants |
+| PUT / DELETE | `/assignments/{id}/submission` | `{ projectId, note? }` | élève (avec un de **ses** projets) |
+| GET | `/assignments/{id}/submissions` | — | enseignants : tous ; élève : le sien |
+| PATCH | `/submissions/{id}` | `{ feedback?, grade? }` | enseignants |
+
+- `Organization` = `{ id, name, myRole, memberCount, classCount, createdAt }`
+- `Class` = `{ id, organizationId, organizationName, name, description, joinCode (enseignants seulement), myRole, studentCount, archived, createdAt }`
+- `Assignment` = `{ id, classId, title, instructions, dueAt, submissionCount, mySubmittedAt, createdAt, updatedAt }`
+- `Submission` = `{ id, assignmentId, studentId, studentName, projectId, projectName, note, feedback, grade, submittedAt, reviewedAt }`. Un nouveau rendu remplace le précédent et efface la correction.
+- `Member` = `{ userId, email, displayName, role, joinedAt }`
 
 ### Liste d'attente (publique)
 
 | Méthode | Route | Corps | Réponse |
 |---|---|---|---|
-| POST | `/api/v1/waitlist` | `{ email, audience? }` | `202 { status: "registered" }` |
+| POST ⏱ | `/waitlist` | `{ email, audience? }` | `202 { status: "registered" }` |
 
-`audience` : `student` \| `teacher` \| `institution` \| `creator` \| `other`. Idempotent : réinscrire le même email renvoie la même réponse (sans révéler s'il existait déjà). Pratique pour les CTA « Get Started » de la landing page.
+`audience` : `student` \| `teacher` \| `institution` \| `creator` \| `other`. Idempotent, sans révéler si l'email était déjà inscrit.
 
 ## Utilisation depuis le front (Vite)
 
-Le plus simple : un proxy Vite, pour appeler `/api/...` sans se soucier de CORS ni de l'URL.
+Recommandé : un proxy Vite. Front et API partagent alors la même origine, donc le cookie fonctionne sans configuration particulière.
 
 ```ts
 // apps/web/vite.config.ts
@@ -143,7 +200,7 @@ export default defineConfig({
 });
 ```
 
-Sans proxy, appeler directement `http://127.0.0.1:3000` : CORS autorise déjà `localhost:5173` et `127.0.0.1:5173`.
+Sans proxy : appeler `http://127.0.0.1:3000` depuis une page servie sur `http://127.0.0.1:5173` (même nom d'hôte, sinon le navigateur n'envoie pas le cookie) avec `credentials: "include"`.
 
 Client minimal :
 
@@ -151,12 +208,10 @@ Client minimal :
 const API = import.meta.env.VITE_API_URL ?? "";   // "" avec le proxy Vite
 
 export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const token = localStorage.getItem("epitaph.token");
   const headers = new Headers(init.headers);
-  if (token) headers.set("Authorization", `Bearer ${token}`);
   if (init.body && !(init.body instanceof FormData)) headers.set("Content-Type", "application/json");
 
-  const res = await fetch(`${API}/api/v1${path}`, { ...init, headers });
+  const res = await fetch(`${API}/api/v1${path}`, { ...init, headers, credentials: "include" });
   if (!res.ok) {
     const body = await res.json().catch(() => null);
     throw Object.assign(new Error(body?.error?.message ?? res.statusText), {
@@ -167,30 +222,35 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   return res.status === 204 ? (undefined as T) : res.json();
 }
 
-// Exemples
-// const { token } = await api<{ token: string }>("/auth/login", { method: "POST", body: JSON.stringify({ email, password }) });
+// await api("/auth/login", { method: "POST", body: JSON.stringify({ email, password }) });
+// const me = await api<User>("/auth/me");                 // 401 => non connecté
 // const form = new FormData(); form.append("file", file);
 // await api(`/projects/${id}/media`, { method: "POST", body: form });
-// const blob = await fetch(`${API}/api/v1/media/${mediaId}/content`, { headers: { Authorization: `Bearer ${token}` } }).then(r => r.blob());
-// img.src = URL.createObjectURL(blob);
+// <img src={`${API}/api/v1/media/${mediaId}/content`} />  // le cookie suffit
 ```
 
 ## Organisation du code
 
 ```text
 src/
-├── main.rs            # démarrage : config, pool PostgreSQL, migrations, serveur
-├── config.rs          # lecture et validation des variables d'environnement
+├── main.rs            # démarrage : config, base, worker, serveur HTTP
+├── lib.rs             # assemblage de l'état (utilisé aussi par les tests)
+├── config.rs          # variables d'environnement
 ├── error.rs           # AppError → réponses JSON homogènes
 ├── extract.rs         # Json / Path avec rejets au format d'erreur de l'API
-├── state.rs           # état partagé (pool, JWT, stockage, fournisseur IA)
-├── auth/              # hachage Argon2, JWT HS256, extracteur AuthUser
-├── routes/            # handlers HTTP (validation des entrées, codes de statut)
-├── modules/           # accès aux données par domaine + validation
-└── adapters/          # stockage local des médias, interface fournisseur IA
-migrations/            # schéma SQL (sqlx), appliqué au démarrage
+├── rate_limit.rs      # limitation de débit en mémoire par IP
+├── worker.rs          # suivi des générations, copie des résultats, purge des sessions
+├── auth/              # sessions, cookie, garde CSRF, Argon2, jetons aléatoires
+├── routes/            # handlers HTTP (validation, droits, codes de statut)
+├── modules/           # accès aux données par domaine (+ catalogue de modèles)
+└── adapters/          # stockage (local/S3), fournisseur IA (KIE), envoi d'emails
+migrations/            # schéma SQL, appliqué au démarrage
+tests/api.rs           # tests d'intégration
 ```
 
-## Pas encore en place
+## Limites connues
 
-Redis, stockage S3, fournisseur IA réel, rafraîchissement de jeton / déconnexion côté serveur, réinitialisation de mot de passe, limitation de débit, organisations et espaces éducatifs. À ajouter avant toute mise en production : limitation de débit sur `/auth/*` et `/waitlist`, HTTPS, secret JWT réel.
+- La limitation de débit est en mémoire : suffisant pour une instance, à déplacer dans Redis si l'API passe à plusieurs instances.
+- Pas encore de transport d'emails (le lien de réinitialisation n'est que journalisé, et seulement en développement).
+- Génération : seule la génération à partir de texte est câblée (pas encore d'image d'entrée pour Flux/Veo, sauf l'URL publique de l'upscale). Pas de suivi de crédits par utilisateur.
+- Les correspondances avec KIE suivent la documentation publique. Elles n'ont pas encore été vérifiées avec une vraie clé : à confirmer au premier essai, en particulier pour Flux Kontext, dont la doc est ambiguë sur l'emplacement du champ `model`.

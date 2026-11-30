@@ -1,12 +1,19 @@
-use axum::{extract::State, http::StatusCode};
+use axum::{
+    extract::State,
+    http::{header, HeaderMap, StatusCode},
+    response::{IntoResponse, Response},
+};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use serde_json::json;
+use uuid::Uuid;
 
 use crate::{
-    auth::{password, AuthUser},
+    auth::{clear_session_cookie, password, session_cookie, token, AuthUser},
     error::{AppError, AppResult},
     extract::Json,
-    modules::{users, validation},
+    modules::{password_resets, sessions, users, validation},
+    rate_limit::ClientIp,
     state::AppState,
 };
 
@@ -27,28 +34,47 @@ pub struct LoginBody {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct AuthResponse {
-    token: String,
-    token_type: &'static str,
-    expires_at: DateTime<Utc>,
+struct SessionResponse {
     user: users::User,
+    expires_at: DateTime<Utc>,
 }
 
-fn auth_response(state: &AppState, user: users::User) -> AppResult<AuthResponse> {
-    let issued = state.jwt.issue(user.id)?;
-    Ok(AuthResponse {
-        token: issued.token,
-        token_type: "Bearer",
-        expires_at: issued.expires_at,
-        user,
-    })
+/// Creates a session and returns the user with a `Set-Cookie` header.
+async fn start_session(
+    state: &AppState,
+    headers: &HeaderMap,
+    user: users::User,
+    status: StatusCode,
+) -> AppResult<Response> {
+    let raw = token::generate();
+    let user_agent = headers
+        .get(header::USER_AGENT)
+        .and_then(|v| v.to_str().ok());
+    let expires_at = sessions::create(
+        &state.db,
+        user.id,
+        &token::hash(&raw),
+        user_agent,
+        state.config.session_ttl_hours,
+    )
+    .await?;
+    let cookie = session_cookie(state, &raw, state.config.session_ttl_hours * 3600);
+    Ok((
+        status,
+        [(header::SET_COOKIE, cookie)],
+        Json(SessionResponse { user, expires_at }),
+    )
+        .into_response())
 }
 
 /// `POST /api/v1/auth/register`
 pub async fn register(
     State(state): State<AppState>,
+    ClientIp(ip): ClientIp,
+    headers: HeaderMap,
     Json(body): Json<RegisterBody>,
-) -> AppResult<(StatusCode, Json<AuthResponse>)> {
+) -> AppResult<Response> {
+    state.auth_limiter.check("register", ip)?;
     let email = validation::normalize_email(&body.email)?;
     validation::password(&body.password)?;
     let display_name = validation::text("displayName", &body.display_name, 1, 80)?;
@@ -60,14 +86,17 @@ pub async fn register(
 
     let hash = password::hash_async(body.password).await?;
     let user = users::create(&state.db, &email, &hash, &display_name, &role).await?;
-    Ok((StatusCode::CREATED, Json(auth_response(&state, user)?)))
+    start_session(&state, &headers, user, StatusCode::CREATED).await
 }
 
 /// `POST /api/v1/auth/login`
 pub async fn login(
     State(state): State<AppState>,
+    ClientIp(ip): ClientIp,
+    headers: HeaderMap,
     Json(body): Json<LoginBody>,
-) -> AppResult<Json<AuthResponse>> {
+) -> AppResult<Response> {
+    state.auth_limiter.check("login", ip)?;
     let email =
         validation::normalize_email(&body.email).map_err(|_| AppError::InvalidCredentials)?;
     let creds = users::credentials_by_email(&state.db, &email).await?;
@@ -85,7 +114,29 @@ pub async fn login(
     };
 
     let user = users::find(&state.db, user_id).await?;
-    Ok(Json(auth_response(&state, user)?))
+    start_session(&state, &headers, user, StatusCode::OK).await
+}
+
+/// `POST /api/v1/auth/logout` — ends the current session.
+pub async fn logout(State(state): State<AppState>, auth: Option<AuthUser>) -> AppResult<Response> {
+    if let Some(auth) = auth {
+        sessions::delete(&state.db, auth.session_id).await?;
+    }
+    Ok((
+        StatusCode::NO_CONTENT,
+        [(header::SET_COOKIE, clear_session_cookie(&state))],
+    )
+        .into_response())
+}
+
+/// `POST /api/v1/auth/logout-all` — ends every session of the user.
+pub async fn logout_all(State(state): State<AppState>, auth: AuthUser) -> AppResult<Response> {
+    sessions::delete_all_for_user(&state.db, auth.id, None).await?;
+    Ok((
+        StatusCode::NO_CONTENT,
+        [(header::SET_COOKIE, clear_session_cookie(&state))],
+    )
+        .into_response())
 }
 
 /// `GET /api/v1/auth/me`
@@ -119,6 +170,87 @@ pub async fn update_me(
     Ok(Json(
         users::update_profile(&state.db, auth.id, display_name.as_deref(), role.as_deref()).await?,
     ))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChangePasswordBody {
+    current_password: String,
+    new_password: String,
+}
+
+/// `POST /api/v1/auth/password/change` — signs out the user's other sessions.
+pub async fn change_password(
+    State(state): State<AppState>,
+    ClientIp(ip): ClientIp,
+    auth: AuthUser,
+    Json(body): Json<ChangePasswordBody>,
+) -> AppResult<StatusCode> {
+    state.auth_limiter.check("password-change", ip)?;
+    validation::password(&body.new_password)?;
+    let stored = users::password_hash(&state.db, auth.id).await?;
+    if !password::verify_async(body.current_password, stored).await {
+        return Err(AppError::InvalidCredentials);
+    }
+    let hash = password::hash_async(body.new_password).await?;
+    users::set_password(&state.db, auth.id, &hash).await?;
+    sessions::delete_all_for_user(&state.db, auth.id, Some(auth.session_id)).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+pub struct ForgotBody {
+    email: String,
+}
+
+/// `POST /api/v1/auth/password/forgot` — always 202, whether or not the
+/// email exists. The link points to `PUBLIC_APP_URL/reset-password?token=…`.
+pub async fn forgot_password(
+    State(state): State<AppState>,
+    ClientIp(ip): ClientIp,
+    Json(body): Json<ForgotBody>,
+) -> AppResult<(StatusCode, Json<serde_json::Value>)> {
+    state.auth_limiter.check("password-forgot", ip)?;
+    let email = validation::normalize_email(&body.email)?;
+    if let Some(user_id) = users::id_by_email(&state.db, &email).await? {
+        send_reset(&state, user_id, &email).await?;
+    }
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(json!({ "status": "if an account exists, a reset link has been sent" })),
+    ))
+}
+
+async fn send_reset(state: &AppState, user_id: Uuid, email: &str) -> AppResult<()> {
+    let raw = token::generate();
+    password_resets::create(&state.db, user_id, &token::hash(&raw)).await?;
+    let link = format!("{}/reset-password?token={raw}", state.config.public_app_url);
+    state.mailer.send_password_reset(email, &link).await?;
+    Ok(())
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResetBody {
+    token: String,
+    new_password: String,
+}
+
+/// `POST /api/v1/auth/password/reset` — single-use token, signs out everywhere.
+pub async fn reset_password(
+    State(state): State<AppState>,
+    ClientIp(ip): ClientIp,
+    Json(body): Json<ResetBody>,
+) -> AppResult<StatusCode> {
+    state.auth_limiter.check("password-reset", ip)?;
+    validation::password(&body.new_password)?;
+    let user_id = password_resets::consume(&state.db, &token::hash(body.token.trim()))
+        .await?
+        .ok_or_else(|| AppError::Validation("invalid or expired reset token".into()))?;
+    let hash = password::hash_async(body.new_password).await?;
+    users::set_password(&state.db, user_id, &hash).await?;
+    sessions::delete_all_for_user(&state.db, user_id, None).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 fn dummy_hash() -> &'static str {

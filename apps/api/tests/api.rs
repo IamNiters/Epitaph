@@ -1,0 +1,902 @@
+//! End-to-end tests over the real router and a real PostgreSQL database.
+//! `#[sqlx::test]` creates a fresh database per test from `DATABASE_URL`
+//! (see apps/api/README.md), runs the migrations, and drops it afterwards.
+
+use std::sync::{Arc, Mutex};
+
+use async_trait::async_trait;
+use axum::{
+    body::Body,
+    http::{header, HeaderMap, Method, Request, StatusCode},
+    Router,
+};
+use epitaph_api::{
+    adapters::{
+        ai::{GenerationProvider, GenerationRequest, ProviderError, TaskState},
+        mailer::Mailer,
+    },
+    build_state,
+    config::Config,
+    router,
+    state::AppState,
+    worker,
+};
+use http_body_util::BodyExt;
+use serde_json::{json, Value};
+use sqlx::PgPool;
+use tower::ServiceExt;
+
+const PNG: &[u8] = &[
+    0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0x0D, 0x49, 0x48, 0x44, 0x52, 1, 2, 3,
+];
+
+// --- Harness ---------------------------------------------------------------
+
+#[derive(Default)]
+struct CaptureMailer {
+    last_link: Mutex<Option<String>>,
+}
+
+#[async_trait]
+impl Mailer for CaptureMailer {
+    async fn send_password_reset(&self, _to: &str, link: &str) -> anyhow::Result<()> {
+        *self.last_link.lock().unwrap() = Some(link.to_owned());
+        Ok(())
+    }
+}
+
+/// Provider double: accepts every task; `outcome` decides what polling returns.
+struct FakeProvider {
+    outcome: Mutex<Option<TaskState>>,
+    submitted: Mutex<Vec<String>>,
+}
+
+impl FakeProvider {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            outcome: Mutex::new(None),
+            submitted: Mutex::new(vec![]),
+        })
+    }
+    fn finish_with(&self, state: TaskState) {
+        *self.outcome.lock().unwrap() = Some(state);
+    }
+}
+
+#[async_trait]
+impl GenerationProvider for FakeProvider {
+    fn name(&self) -> Option<&'static str> {
+        Some("fake")
+    }
+    fn supports(&self, _model: &str) -> bool {
+        true
+    }
+    async fn submit(&self, request: &GenerationRequest) -> Result<String, ProviderError> {
+        if request.prompt.contains("insufficient") {
+            return Err(ProviderError::InsufficientCredits);
+        }
+        self.submitted.lock().unwrap().push(request.model.clone());
+        Ok("task-1".into())
+    }
+    async fn status(&self, _task: &str) -> Result<TaskState, ProviderError> {
+        Ok(self
+            .outcome
+            .lock()
+            .unwrap()
+            .take()
+            .unwrap_or(TaskState::Pending))
+    }
+}
+
+struct TestApp {
+    router: Router,
+    state: AppState,
+    mailer: Arc<CaptureMailer>,
+    _dir: tempfile::TempDir,
+}
+
+struct Res {
+    status: StatusCode,
+    headers: HeaderMap,
+    bytes: Vec<u8>,
+}
+
+impl Res {
+    fn json(&self) -> Value {
+        serde_json::from_slice(&self.bytes).unwrap_or(Value::Null)
+    }
+    fn cookie(&self) -> String {
+        let set = self.headers[header::SET_COOKIE].to_str().unwrap();
+        set.split(';').next().unwrap().to_owned()
+    }
+}
+
+async fn spawn_app(
+    db: PgPool,
+    ai: Option<Arc<dyn GenerationProvider>>,
+    tweak: impl FnOnce(&mut Config),
+) -> TestApp {
+    let dir = tempfile::tempdir().unwrap();
+    let mut config = Config::for_tests(String::new(), dir.path().to_path_buf());
+    tweak(&mut config);
+    let mailer = Arc::new(CaptureMailer::default());
+    let state = build_state(config, db, ai, Some(mailer.clone()))
+        .await
+        .unwrap();
+    TestApp {
+        router: router(state.clone()),
+        state,
+        mailer,
+        _dir: dir,
+    }
+}
+
+impl TestApp {
+    async fn send(&self, req: Request<Body>) -> Res {
+        let res = self.router.clone().oneshot(req).await.unwrap();
+        let status = res.status();
+        let headers = res.headers().clone();
+        let bytes = res.into_body().collect().await.unwrap().to_bytes().to_vec();
+        Res {
+            status,
+            headers,
+            bytes,
+        }
+    }
+
+    async fn call(
+        &self,
+        method: Method,
+        path: &str,
+        cookie: Option<&str>,
+        body: Option<Value>,
+    ) -> Res {
+        let mut req = Request::builder().method(method).uri(path);
+        if let Some(c) = cookie {
+            req = req.header(header::COOKIE, c);
+        }
+        let req = match body {
+            Some(b) => req
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(b.to_string())),
+            None => req.body(Body::empty()),
+        };
+        self.send(req.unwrap()).await
+    }
+
+    async fn get(&self, path: &str, cookie: &str) -> Res {
+        self.call(Method::GET, path, Some(cookie), None).await
+    }
+
+    async fn post(&self, path: &str, cookie: &str, body: Value) -> Res {
+        self.call(Method::POST, path, Some(cookie), Some(body))
+            .await
+    }
+
+    /// Registers a user and returns its session cookie.
+    async fn signup(&self, email: &str) -> String {
+        let res = self
+            .call(
+                Method::POST,
+                "/api/v1/auth/register",
+                None,
+                Some(json!({"email": email, "password": "password-123", "displayName": email})),
+            )
+            .await;
+        assert_eq!(res.status, StatusCode::CREATED, "{:?}", res.json());
+        res.cookie()
+    }
+
+    async fn upload(&self, cookie: &str, project: &str, content_type: &str, bytes: &[u8]) -> Res {
+        let boundary = "XBOUNDARYX";
+        let mut body = format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.png\"\r\nContent-Type: {content_type}\r\n\r\n"
+        )
+        .into_bytes();
+        body.extend_from_slice(bytes);
+        body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+        let req = Request::post(format!("/api/v1/projects/{project}/media"))
+            .header(header::COOKIE, cookie)
+            .header(
+                header::CONTENT_TYPE,
+                format!("multipart/form-data; boundary={boundary}"),
+            )
+            .body(Body::from(body))
+            .unwrap();
+        self.send(req).await
+    }
+
+    async fn project(&self, cookie: &str, name: &str) -> String {
+        let res = self
+            .post("/api/v1/projects", cookie, json!({"name": name}))
+            .await;
+        assert_eq!(res.status, StatusCode::CREATED);
+        res.json()["id"].as_str().unwrap().to_owned()
+    }
+}
+
+fn id(v: &Value) -> String {
+    v["id"].as_str().unwrap().to_owned()
+}
+
+// --- Auth & account security -----------------------------------------------
+
+#[sqlx::test]
+async fn session_cookie_lifecycle(db: PgPool) {
+    let app = spawn_app(db, None, |_| {}).await;
+
+    let res = app
+        .call(
+            Method::POST,
+            "/api/v1/auth/register",
+            None,
+            Some(json!({"email": "Ada@Example.com", "password": "password-123", "displayName": "Ada"})),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::CREATED);
+    let set_cookie = res.headers[header::SET_COOKIE].to_str().unwrap();
+    assert!(set_cookie.contains("HttpOnly") && set_cookie.contains("SameSite=Lax"));
+    assert!(
+        res.json().get("token").is_none(),
+        "token must not be exposed to JS"
+    );
+    let cookie = res.cookie();
+
+    let me = app.get("/api/v1/auth/me", &cookie).await;
+    assert_eq!(me.status, StatusCode::OK);
+    assert_eq!(me.json()["email"], "ada@example.com");
+
+    let dup = app
+        .call(
+            Method::POST,
+            "/api/v1/auth/register",
+            None,
+            Some(
+                json!({"email": "ada@example.com", "password": "password-123", "displayName": "A"}),
+            ),
+        )
+        .await;
+    assert_eq!(dup.status, StatusCode::CONFLICT);
+
+    let out = app.post("/api/v1/auth/logout", &cookie, json!({})).await;
+    assert_eq!(out.status, StatusCode::NO_CONTENT);
+    assert!(out.headers[header::SET_COOKIE]
+        .to_str()
+        .unwrap()
+        .contains("Max-Age=0"));
+    assert_eq!(
+        app.get("/api/v1/auth/me", &cookie).await.status,
+        StatusCode::UNAUTHORIZED
+    );
+
+    let bad = app
+        .call(
+            Method::POST,
+            "/api/v1/auth/login",
+            None,
+            Some(json!({"email": "ada@example.com", "password": "wrong-password"})),
+        )
+        .await;
+    assert_eq!(bad.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(bad.json()["error"]["code"], "invalid_credentials");
+
+    let ok = app
+        .call(
+            Method::POST,
+            "/api/v1/auth/login",
+            None,
+            Some(json!({"email": "ADA@example.com", "password": "password-123"})),
+        )
+        .await;
+    assert_eq!(ok.status, StatusCode::OK);
+    assert_eq!(
+        app.get("/api/v1/auth/me", &ok.cookie()).await.status,
+        StatusCode::OK
+    );
+}
+
+#[sqlx::test]
+async fn password_change_and_reset_revoke_sessions(db: PgPool) {
+    let app = spawn_app(db, None, |_| {}).await;
+    let laptop = app.signup("bob@example.com").await;
+    let phone = app
+        .call(
+            Method::POST,
+            "/api/v1/auth/login",
+            None,
+            Some(json!({"email": "bob@example.com", "password": "password-123"})),
+        )
+        .await
+        .cookie();
+
+    let wrong = app
+        .post(
+            "/api/v1/auth/password/change",
+            &laptop,
+            json!({"currentPassword": "nope-nope-nope", "newPassword": "new-password-1"}),
+        )
+        .await;
+    assert_eq!(wrong.status, StatusCode::UNAUTHORIZED);
+
+    let changed = app
+        .post(
+            "/api/v1/auth/password/change",
+            &laptop,
+            json!({"currentPassword": "password-123", "newPassword": "new-password-1"}),
+        )
+        .await;
+    assert_eq!(changed.status, StatusCode::NO_CONTENT);
+    assert_eq!(
+        app.get("/api/v1/auth/me", &laptop).await.status,
+        StatusCode::OK
+    );
+    assert_eq!(
+        app.get("/api/v1/auth/me", &phone).await.status,
+        StatusCode::UNAUTHORIZED
+    );
+
+    // Forgot: same answer for known and unknown emails.
+    for email in ["bob@example.com", "nobody@example.com"] {
+        let res = app
+            .call(
+                Method::POST,
+                "/api/v1/auth/password/forgot",
+                None,
+                Some(json!({"email": email})),
+            )
+            .await;
+        assert_eq!(res.status, StatusCode::ACCEPTED);
+    }
+    let link = app
+        .mailer
+        .last_link
+        .lock()
+        .unwrap()
+        .clone()
+        .expect("reset link sent");
+    assert!(link.starts_with("http://127.0.0.1:5173/reset-password?token="));
+    let token = link.split("token=").nth(1).unwrap().to_owned();
+
+    let reset = app
+        .call(
+            Method::POST,
+            "/api/v1/auth/password/reset",
+            None,
+            Some(json!({"token": token, "newPassword": "after-reset-1"})),
+        )
+        .await;
+    assert_eq!(reset.status, StatusCode::NO_CONTENT);
+    assert_eq!(
+        app.get("/api/v1/auth/me", &laptop).await.status,
+        StatusCode::UNAUTHORIZED
+    );
+
+    let reused = app
+        .call(
+            Method::POST,
+            "/api/v1/auth/password/reset",
+            None,
+            Some(json!({"token": token, "newPassword": "again-reset-1"})),
+        )
+        .await;
+    assert_eq!(
+        reused.status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "token is single use"
+    );
+
+    let login = app
+        .call(
+            Method::POST,
+            "/api/v1/auth/login",
+            None,
+            Some(json!({"email": "bob@example.com", "password": "after-reset-1"})),
+        )
+        .await;
+    assert_eq!(login.status, StatusCode::OK);
+}
+
+#[sqlx::test]
+async fn rate_limit_and_csrf(db: PgPool) {
+    let app = spawn_app(db, None, |c| c.auth_rate_limit_per_minute = 3).await;
+    let body = json!({"email": "x@example.com", "password": "whatever-123"});
+    for _ in 0..3 {
+        let res = app
+            .call(Method::POST, "/api/v1/auth/login", None, Some(body.clone()))
+            .await;
+        assert_eq!(res.status, StatusCode::UNAUTHORIZED);
+    }
+    let limited = app
+        .call(Method::POST, "/api/v1/auth/login", None, Some(body))
+        .await;
+    assert_eq!(limited.status, StatusCode::TOO_MANY_REQUESTS);
+    assert!(limited.headers.contains_key(header::RETRY_AFTER));
+
+    let cookie = app.signup("csrf@example.com").await;
+    let evil = Request::post("/api/v1/projects")
+        .header(header::COOKIE, &cookie)
+        .header(header::ORIGIN, "https://evil.example")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(r#"{"name":"pwned"}"#))
+        .unwrap();
+    assert_eq!(app.send(evil).await.status, StatusCode::FORBIDDEN);
+
+    let front = Request::post("/api/v1/projects")
+        .header(header::COOKIE, &cookie)
+        .header(header::ORIGIN, "http://127.0.0.1:5173")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(r#"{"name":"legit"}"#))
+        .unwrap();
+    assert_eq!(app.send(front).await.status, StatusCode::CREATED);
+}
+
+// --- Projects & media --------------------------------------------------------
+
+#[sqlx::test]
+async fn media_upload_download_and_isolation(db: PgPool) {
+    let app = spawn_app(db, None, |_| {}).await;
+    let alice = app.signup("alice@example.com").await;
+    let eve = app.signup("eve@example.com").await;
+    let project = app.project(&alice, "Moodboard").await;
+
+    let up = app.upload(&alice, &project, "image/png", PNG).await;
+    assert_eq!(up.status, StatusCode::CREATED, "{:?}", up.json());
+    let media = id(&up.json());
+    assert_eq!(up.json()["source"], "upload");
+
+    let bad = app.upload(&alice, &project, "text/html", b"<script>").await;
+    assert_eq!(bad.status, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+
+    let content = app
+        .get(&format!("/api/v1/media/{media}/content"), &alice)
+        .await;
+    assert_eq!(content.status, StatusCode::OK);
+    assert_eq!(content.headers[header::CONTENT_TYPE], "image/png");
+    assert_eq!(content.bytes, PNG);
+
+    let listed = app.get("/api/v1/projects", &alice).await.json();
+    assert_eq!(listed[0]["mediaCount"], 1);
+
+    // Another user sees nothing.
+    for path in [
+        format!("/api/v1/projects/{project}"),
+        format!("/api/v1/projects/{project}/media"),
+        format!("/api/v1/media/{media}"),
+        format!("/api/v1/media/{media}/content"),
+    ] {
+        assert_eq!(
+            app.get(&path, &eve).await.status,
+            StatusCode::NOT_FOUND,
+            "{path}"
+        );
+    }
+    assert_eq!(
+        app.upload(&eve, &project, "image/png", PNG).await.status,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        app.call(
+            Method::DELETE,
+            &format!("/api/v1/media/{media}"),
+            Some(&eve),
+            None
+        )
+        .await
+        .status,
+        StatusCode::NOT_FOUND
+    );
+
+    let del = app
+        .call(
+            Method::DELETE,
+            &format!("/api/v1/projects/{project}"),
+            Some(&alice),
+            None,
+        )
+        .await;
+    assert_eq!(del.status, StatusCode::NO_CONTENT);
+    assert_eq!(
+        app.get(&format!("/api/v1/media/{media}"), &alice)
+            .await
+            .status,
+        StatusCode::NOT_FOUND
+    );
+    assert!(
+        app.state.storage.get_stream(&media).await.is_err(),
+        "stored file removed with the project"
+    );
+}
+
+// --- Generation ----------------------------------------------------------------
+
+#[sqlx::test]
+async fn generation_is_unavailable_without_provider(db: PgPool) {
+    let app = spawn_app(db, None, |_| {}).await;
+    let cookie = app.signup("gen@example.com").await;
+    let project = app.project(&cookie, "P").await;
+
+    let catalog = app.get("/api/v1/catalog/models", &cookie).await.json();
+    assert_eq!(catalog["provider"], Value::Null);
+    assert!(catalog["models"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|m| m["available"] == false));
+
+    let res = app
+        .post(
+            "/api/v1/generations",
+            &cookie,
+            json!({"model": "flux-kontext-pro", "prompt": "a cat", "projectId": project}),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::SERVICE_UNAVAILABLE);
+}
+
+/// Serves a fake generated image over HTTP for the worker to download.
+async fn serve_result() -> String {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let app = Router::new().route(
+        "/result.png",
+        axum::routing::get(|| async { ([(header::CONTENT_TYPE, "image/png")], PNG) }),
+    );
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    format!("http://{addr}/result.png")
+}
+
+#[sqlx::test]
+async fn generation_flow_stores_results_as_media(db: PgPool) {
+    let fake = FakeProvider::new();
+    let app = spawn_app(db, Some(fake.clone()), |_| {}).await;
+    let cookie = app.signup("maker@example.com").await;
+    let project = app.project(&cookie, "Gen").await;
+
+    let invalid = app
+        .post(
+            "/api/v1/generations",
+            &cookie,
+            json!({"model": "flux-kontext-pro", "prompt": "x", "projectId": project, "options": {"aspectRatio": "7:3"}}),
+        )
+        .await;
+    assert_eq!(invalid.status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    let created = app
+        .post(
+            "/api/v1/generations",
+            &cookie,
+            json!({"model": "flux-kontext-pro", "prompt": "a red fox", "projectId": project}),
+        )
+        .await;
+    assert_eq!(created.status, StatusCode::ACCEPTED, "{:?}", created.json());
+    let job = created.json();
+    assert_eq!(job["status"], "running");
+    assert_eq!(
+        job["options"]["aspectRatio"], "16:9",
+        "defaults are resolved"
+    );
+    let job_id = id(&job);
+
+    // Still pending at the provider.
+    sqlx::query("UPDATE generation_jobs SET next_poll_at = now()")
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+    worker::run_once(&app.state).await.unwrap();
+    assert_eq!(
+        app.get(&format!("/api/v1/generations/{job_id}"), &cookie)
+            .await
+            .json()["status"],
+        "running"
+    );
+
+    fake.finish_with(TaskState::Succeeded {
+        urls: vec![serve_result().await],
+    });
+    sqlx::query("UPDATE generation_jobs SET next_poll_at = now()")
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+    worker::run_once(&app.state).await.unwrap();
+
+    let done = app
+        .get(&format!("/api/v1/generations/{job_id}"), &cookie)
+        .await
+        .json();
+    assert_eq!(done["status"], "succeeded", "{done:?}");
+    let output = &done["outputs"][0];
+    assert_eq!(output["source"], "generation");
+    assert_eq!(output["generationJobId"], job_id.as_str());
+    let content = app
+        .get(&format!("/api/v1/media/{}/content", id(output)), &cookie)
+        .await;
+    assert_eq!(content.bytes, PNG);
+
+    let media = app
+        .get(&format!("/api/v1/projects/{project}/media"), &cookie)
+        .await
+        .json();
+    assert_eq!(media.as_array().unwrap().len(), 1);
+
+    // Provider-side failure is surfaced on the job.
+    let second = app
+        .post(
+            "/api/v1/generations",
+            &cookie,
+            json!({"model": "veo3-fast", "prompt": "waves", "projectId": project}),
+        )
+        .await
+        .json();
+    fake.finish_with(TaskState::Failed {
+        reason: "content policy".into(),
+    });
+    sqlx::query("UPDATE generation_jobs SET next_poll_at = now()")
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+    worker::run_once(&app.state).await.unwrap();
+    let failed = app
+        .get(&format!("/api/v1/generations/{}", id(&second)), &cookie)
+        .await
+        .json();
+    assert_eq!(failed["status"], "failed");
+    assert_eq!(failed["error"], "content policy");
+
+    // Submission errors come back directly.
+    let broke = app
+        .post(
+            "/api/v1/generations",
+            &cookie,
+            json!({"model": "gpt-4o-image", "prompt": "insufficient", "projectId": project}),
+        )
+        .await;
+    assert_eq!(broke.status, StatusCode::BAD_GATEWAY);
+    assert_eq!(
+        broke.json()["error"]["code"],
+        "provider_insufficient_credits"
+    );
+
+    let list = app
+        .get(&format!("/api/v1/generations?projectId={project}"), &cookie)
+        .await
+        .json();
+    assert_eq!(list.as_array().unwrap().len(), 3);
+}
+
+// --- Education ---------------------------------------------------------------
+
+#[sqlx::test]
+async fn classroom_flow(db: PgPool) {
+    let app = spawn_app(db, None, |_| {}).await;
+    let teacher = app.signup("teacher@school.edu").await;
+    let student = app.signup("student@school.edu").await;
+    let other = app.signup("other@school.edu").await;
+    let outsider = app.signup("outsider@example.com").await;
+
+    let org = app
+        .post(
+            "/api/v1/organizations",
+            &teacher,
+            json!({"name": "École Epitaph"}),
+        )
+        .await;
+    assert_eq!(org.status, StatusCode::CREATED);
+    assert_eq!(org.json()["myRole"], "owner");
+    let org = id(&org.json());
+
+    let class = app
+        .post(
+            &format!("/api/v1/organizations/{org}/classes"),
+            &teacher,
+            json!({"name": "Design 101"}),
+        )
+        .await
+        .json();
+    let class_id = id(&class);
+    let code = class["joinCode"].as_str().unwrap().to_owned();
+
+    // Students join with the code (case-insensitive) and don't see it.
+    for c in [&student, &other] {
+        let joined = app
+            .post(
+                "/api/v1/classes/join",
+                c,
+                json!({"joinCode": code.to_lowercase()}),
+            )
+            .await;
+        assert_eq!(joined.status, StatusCode::OK, "{:?}", joined.json());
+        assert_eq!(joined.json()["myRole"], "student");
+        assert!(joined.json().get("joinCode").is_none());
+    }
+    let wrong = app
+        .post(
+            "/api/v1/classes/join",
+            &outsider,
+            json!({"joinCode": "NOPE1234"}),
+        )
+        .await;
+    assert_eq!(wrong.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        app.get(&format!("/api/v1/classes/{class_id}"), &outsider)
+            .await
+            .status,
+        StatusCode::NOT_FOUND
+    );
+
+    let roster = app
+        .get(&format!("/api/v1/classes/{class_id}/members"), &teacher)
+        .await
+        .json();
+    assert_eq!(roster.as_array().unwrap().len(), 3);
+    assert_eq!(
+        app.get(&format!("/api/v1/organizations/{org}/members"), &student)
+            .await
+            .status,
+        StatusCode::FORBIDDEN,
+        "students don't see the org roster"
+    );
+
+    // Assignments: teachers only.
+    let forbidden = app
+        .post(
+            &format!("/api/v1/classes/{class_id}/assignments"),
+            &student,
+            json!({"title": "x"}),
+        )
+        .await;
+    assert_eq!(forbidden.status, StatusCode::FORBIDDEN);
+    let assignment = app
+        .post(
+            &format!("/api/v1/classes/{class_id}/assignments"),
+            &teacher,
+            json!({"title": "Affiche", "instructions": "Une affiche A3", "dueAt": "2030-01-15T18:00:00Z"}),
+        )
+        .await;
+    assert_eq!(assignment.status, StatusCode::CREATED);
+    let assignment = id(&assignment.json());
+
+    // Student submits their own project; cannot submit someone else's.
+    let project = app.project(&student, "Mon affiche").await;
+    let media = id(&app
+        .upload(&student, &project, "image/png", PNG)
+        .await
+        .json());
+    let foreign = app.project(&other, "Not yours").await;
+    let put = |cookie: &str, project: &str| {
+        let req = Request::put(format!("/api/v1/assignments/{assignment}/submission"))
+            .header(header::COOKIE, cookie)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                json!({"projectId": project, "note": "v1"}).to_string(),
+            ))
+            .unwrap();
+        app.send(req)
+    };
+    assert_eq!(put(&student, &foreign).await.status, StatusCode::NOT_FOUND);
+    let submitted = put(&student, &project).await;
+    assert_eq!(submitted.status, StatusCode::OK, "{:?}", submitted.json());
+    let submission = id(&submitted.json());
+    assert_eq!(put(&teacher, &project).await.status, StatusCode::FORBIDDEN);
+
+    let mine = app
+        .get(&format!("/api/v1/classes/{class_id}/assignments"), &student)
+        .await
+        .json();
+    assert!(mine[0]["mySubmittedAt"].is_string());
+
+    // Teacher sees all submissions and can read (not modify) the project.
+    let all = app
+        .get(
+            &format!("/api/v1/assignments/{assignment}/submissions"),
+            &teacher,
+        )
+        .await
+        .json();
+    assert_eq!(all.as_array().unwrap().len(), 1);
+    assert_eq!(all[0]["projectName"], "Mon affiche");
+    assert_eq!(
+        app.get(&format!("/api/v1/projects/{project}"), &teacher)
+            .await
+            .status,
+        StatusCode::OK
+    );
+    assert_eq!(
+        app.get(&format!("/api/v1/media/{media}/content"), &teacher)
+            .await
+            .bytes,
+        PNG
+    );
+    let edit = app
+        .call(
+            Method::PATCH,
+            &format!("/api/v1/projects/{project}"),
+            Some(&teacher),
+            Some(json!({"name": "x"})),
+        )
+        .await;
+    assert_eq!(
+        edit.status,
+        StatusCode::NOT_FOUND,
+        "teachers have read-only access"
+    );
+
+    // Other students see neither the submission nor the project.
+    let theirs = app
+        .get(
+            &format!("/api/v1/assignments/{assignment}/submissions"),
+            &other,
+        )
+        .await
+        .json();
+    assert_eq!(theirs.as_array().unwrap().len(), 0);
+    assert_eq!(
+        app.get(&format!("/api/v1/projects/{project}"), &other)
+            .await
+            .status,
+        StatusCode::NOT_FOUND
+    );
+
+    // Review.
+    let reviewed = app
+        .call(
+            Method::PATCH,
+            &format!("/api/v1/submissions/{submission}"),
+            Some(&teacher),
+            Some(json!({"feedback": "Très bien", "grade": "A"})),
+        )
+        .await;
+    assert_eq!(reviewed.status, StatusCode::OK);
+    assert_eq!(
+        app.call(
+            Method::PATCH,
+            &format!("/api/v1/submissions/{submission}"),
+            Some(&student),
+            Some(json!({"grade": "A+"}))
+        )
+        .await
+        .status,
+        StatusCode::FORBIDDEN
+    );
+    let seen = app
+        .get(
+            &format!("/api/v1/assignments/{assignment}/submissions"),
+            &student,
+        )
+        .await
+        .json();
+    assert_eq!(seen[0]["feedback"], "Très bien");
+
+    // The last owner cannot leave.
+    let me = app.get("/api/v1/auth/me", &teacher).await.json();
+    let leave = app
+        .call(
+            Method::DELETE,
+            &format!("/api/v1/organizations/{org}/members/{}", id(&me)),
+            Some(&teacher),
+            None,
+        )
+        .await;
+    assert_eq!(leave.status, StatusCode::CONFLICT);
+}
+
+#[sqlx::test]
+async fn errors_use_json_envelope(db: PgPool) {
+    let app = spawn_app(db, None, |_| {}).await;
+    let cookie = app.signup("err@example.com").await;
+    let cases = [
+        app.get("/api/v1/projects/not-a-uuid", &cookie).await,
+        app.get("/api/v1/nope", &cookie).await,
+        app.call(Method::POST, "/api/v1/projects", Some(&cookie), None)
+            .await,
+    ];
+    for res in cases {
+        assert!(
+            res.json()["error"]["code"].is_string(),
+            "status {}",
+            res.status
+        );
+    }
+    let health = app.call(Method::GET, "/health", None, None).await.json();
+    assert_eq!(health["status"], "ok");
+    assert_eq!(health["checks"]["storage"]["backend"], "local");
+}

@@ -1,5 +1,9 @@
-use axum::{extract::State, http::StatusCode};
-use serde::Deserialize;
+use axum::{
+    extract::{Query, State},
+    http::StatusCode,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 use uuid::Uuid;
 
 use crate::{
@@ -7,65 +11,114 @@ use crate::{
     auth::AuthUser,
     error::{AppError, AppResult},
     extract::{Json, Path},
-    modules::{generations, projects, validation},
+    modules::{catalog, generations, media, projects, validation},
     state::AppState,
 };
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateBody {
-    kind: String,
     model: String,
+    #[serde(default)]
     prompt: String,
-    project_id: Option<Uuid>,
+    project_id: Uuid,
+    options: Option<Map<String, Value>>,
 }
 
-/// `POST /api/v1/generations` — returns 503 until a real provider adapter
-/// is configured; no result is ever simulated.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JobView {
+    #[serde(flatten)]
+    job: generations::GenerationJob,
+    /// Media produced by the job (empty until it succeeds).
+    outputs: Vec<media::Media>,
+}
+
+/// `POST /api/v1/generations` — submits to the provider and returns
+/// `202` with a `running` job. Poll `GET /generations/{id}` until
+/// `succeeded` (outputs are then in the project's media) or `failed`.
 pub async fn create(
     State(state): State<AppState>,
     auth: AuthUser,
     Json(body): Json<CreateBody>,
-) -> AppResult<(StatusCode, Json<generations::GenerationJob>)> {
-    let kind = validation::one_of("kind", &body.kind, generations::KINDS)?;
-    let model = validation::text("model", &body.model, 1, 100)?;
-    let prompt = validation::text("prompt", &body.prompt, 1, 4000)?;
-    if let Some(project_id) = body.project_id {
-        projects::ensure_owned(&state.db, auth.id, project_id).await?;
-    }
+) -> AppResult<(StatusCode, Json<JobView>)> {
+    let model = catalog::find(&body.model)
+        .ok_or_else(|| AppError::Validation(format!("unknown model '{}'", body.model)))?;
+    let prompt = validation::text(
+        "prompt",
+        &body.prompt,
+        usize::from(model.prompt_required),
+        4000,
+    )?;
+    let options = catalog::resolve_options(model, body.options.as_ref())?;
+    projects::ensure_owned(&state.db, auth.id, body.project_id).await?;
 
-    if !state.ai.is_configured() {
+    let Some(provider) = state.ai.name().filter(|_| state.ai.supports(model.id)) else {
         return Err(AppError::ServiceUnavailable(
-            "AI generation is not available yet: no provider is configured on the server".into(),
+            "AI generation is not available: no provider is configured for this model".into(),
         ));
+    };
+
+    let job_id = generations::insert(
+        &state.db,
+        generations::NewJob {
+            owner: auth.id,
+            project_id: body.project_id,
+            kind: model.kind,
+            model: model.id,
+            prompt: &prompt,
+            options: serde_json::to_value(&options).map_err(anyhow::Error::from)?,
+            provider,
+        },
+    )
+    .await?;
+
+    let request = GenerationRequest {
+        model: model.id.to_owned(),
+        prompt,
+        options,
+    };
+    match state.ai.submit(&request).await {
+        Ok(task_id) => {
+            generations::mark_submitted(
+                &state.db,
+                job_id,
+                &task_id,
+                state.config.generation_poll_interval,
+            )
+            .await?;
+        }
+        Err(e) => {
+            generations::mark_failed(&state.db, job_id, &e.to_string()).await?;
+            return Err(e.into());
+        }
     }
 
-    let job =
-        generations::insert(&state.db, auth.id, body.project_id, &kind, &model, &prompt).await?;
-
-    let (db, ai, job_id) = (state.db.clone(), state.ai.clone(), job.id);
-    tokio::spawn(async move {
-        let request = GenerationRequest {
-            job_id,
-            kind,
-            model,
-            prompt,
-        };
-        if let Err(e) = ai.submit(request).await {
-            tracing::error!(error = ?e, %job_id, "generation submit failed");
-            let _ = generations::mark_failed(&db, job_id, "provider rejected the request").await;
-        }
-    });
-
-    Ok((StatusCode::ACCEPTED, Json(job)))
+    let job = generations::find(&state.db, auth.id, job_id).await?;
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(JobView {
+            job,
+            outputs: vec![],
+        }),
+    ))
 }
 
-/// `GET /api/v1/generations`
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ListQuery {
+    project_id: Option<Uuid>,
+}
+
+/// `GET /api/v1/generations?projectId=`
 pub async fn list(
     State(state): State<AppState>,
     auth: AuthUser,
+    Query(query): Query<ListQuery>,
 ) -> AppResult<Json<Vec<generations::GenerationJob>>> {
-    Ok(Json(generations::list(&state.db, auth.id).await?))
+    Ok(Json(
+        generations::list(&state.db, auth.id, query.project_id).await?,
+    ))
 }
 
 /// `GET /api/v1/generations/{id}`
@@ -73,6 +126,8 @@ pub async fn get(
     State(state): State<AppState>,
     auth: AuthUser,
     Path(id): Path<Uuid>,
-) -> AppResult<Json<generations::GenerationJob>> {
-    Ok(Json(generations::find(&state.db, auth.id, id).await?))
+) -> AppResult<Json<JobView>> {
+    let job = generations::find(&state.db, auth.id, id).await?;
+    let outputs = media::list_for_job(&state.db, job.id).await?;
+    Ok(Json(JobView { job, outputs }))
 }

@@ -1,6 +1,10 @@
+pub mod catalog;
+pub mod education;
 pub mod generations;
 pub mod media;
+pub mod password_resets;
 pub mod projects;
+pub mod sessions;
 pub mod users;
 pub mod validation;
 pub mod waitlist;

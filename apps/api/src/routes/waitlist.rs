@@ -6,6 +6,7 @@ use crate::{
     error::AppResult,
     extract::Json,
     modules::{validation, waitlist},
+    rate_limit::ClientIp,
     state::AppState,
 };
 
@@ -18,8 +19,10 @@ pub struct JoinBody {
 /// `POST /api/v1/waitlist` — public endpoint for the landing page CTAs.
 pub async fn join(
     State(state): State<AppState>,
+    ClientIp(ip): ClientIp,
     Json(body): Json<JoinBody>,
 ) -> AppResult<(StatusCode, Json<Value>)> {
+    state.auth_limiter.check("waitlist", ip)?;
     let email = validation::normalize_email(&body.email)?;
     let audience = validation::one_of(
         "audience",

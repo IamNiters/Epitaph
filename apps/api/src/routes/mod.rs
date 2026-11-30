@@ -1,5 +1,6 @@
 mod auth;
 mod catalog;
+mod education;
 mod generations;
 mod health;
 mod media;
@@ -9,18 +10,26 @@ mod waitlist;
 use axum::{
     extract::DefaultBodyLimit,
     http::{header, HeaderValue, Method},
-    routing::get,
+    middleware,
+    routing::{get, post},
     Router,
 };
 use tower_http::{cors::CorsLayer, trace::TraceLayer};
 
-use crate::{error::AppError, state::AppState};
+use crate::{auth::csrf_guard, error::AppError, state::AppState};
 
 pub fn router(state: AppState) -> Router {
     let api = Router::new()
-        .route("/auth/register", axum::routing::post(auth::register))
-        .route("/auth/login", axum::routing::post(auth::login))
+        // Auth & account
+        .route("/auth/register", post(auth::register))
+        .route("/auth/login", post(auth::login))
+        .route("/auth/logout", post(auth::logout))
+        .route("/auth/logout-all", post(auth::logout_all))
         .route("/auth/me", get(auth::me).patch(auth::update_me))
+        .route("/auth/password/change", post(auth::change_password))
+        .route("/auth/password/forgot", post(auth::forgot_password))
+        .route("/auth/password/reset", post(auth::reset_password))
+        // Projects & media
         .route("/projects", get(projects::list).post(projects::create))
         .route(
             "/projects/{id}",
@@ -37,19 +46,78 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/media/{id}", get(media::get).delete(media::delete))
         .route("/media/{id}/content", get(media::content))
+        // AI generation
         .route("/catalog/models", get(catalog::models))
         .route(
             "/generations",
             get(generations::list).post(generations::create),
         )
         .route("/generations/{id}", get(generations::get))
-        .route("/waitlist", axum::routing::post(waitlist::join))
+        // Education spaces
+        .route(
+            "/organizations",
+            get(education::list_orgs).post(education::create_org),
+        )
+        .route(
+            "/organizations/{id}",
+            get(education::get_org)
+                .patch(education::update_org)
+                .delete(education::delete_org),
+        )
+        .route(
+            "/organizations/{id}/members",
+            get(education::list_org_members).post(education::add_org_member),
+        )
+        .route(
+            "/organizations/{id}/members/{user_id}",
+            axum::routing::patch(education::update_org_member).delete(education::remove_org_member),
+        )
+        .route("/organizations/{id}/classes", post(education::create_class))
+        .route("/classes", get(education::list_classes))
+        .route("/classes/join", post(education::join_class))
+        .route(
+            "/classes/{id}",
+            get(education::get_class)
+                .patch(education::update_class)
+                .delete(education::delete_class),
+        )
+        .route("/classes/{id}/join-code", post(education::regenerate_code))
+        .route(
+            "/classes/{id}/members",
+            get(education::list_class_members).post(education::add_class_member),
+        )
+        .route(
+            "/classes/{id}/members/{user_id}",
+            axum::routing::delete(education::remove_class_member),
+        )
+        .route(
+            "/classes/{id}/assignments",
+            get(education::list_assignments).post(education::create_assignment),
+        )
+        .route(
+            "/assignments/{id}",
+            get(education::get_assignment)
+                .patch(education::update_assignment)
+                .delete(education::delete_assignment),
+        )
+        .route(
+            "/assignments/{id}/submission",
+            axum::routing::put(education::submit).delete(education::withdraw),
+        )
+        .route(
+            "/assignments/{id}/submissions",
+            get(education::list_submissions),
+        )
+        .route("/submissions/{id}", axum::routing::patch(education::review))
+        // Public
+        .route("/waitlist", post(waitlist::join))
         .fallback(|| async { AppError::NotFound });
 
     Router::new()
         .route("/health", get(health::health))
         .nest("/api/v1", api)
         .fallback(|| async { AppError::NotFound })
+        .layer(middleware::from_fn_with_state(state.clone(), csrf_guard))
         .layer(DefaultBodyLimit::max(1024 * 1024))
         .layer(cors(&state.config.cors_allowed_origins))
         .layer(TraceLayer::new_for_http())
@@ -60,13 +128,15 @@ fn cors(origins: &[String]) -> CorsLayer {
     let origins: Vec<HeaderValue> = origins.iter().filter_map(|o| o.parse().ok()).collect();
     CorsLayer::new()
         .allow_origin(origins)
+        .allow_credentials(true)
         .allow_methods([
             Method::GET,
             Method::POST,
+            Method::PUT,
             Method::PATCH,
             Method::DELETE,
             Method::OPTIONS,
         ])
-        .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE])
+        .allow_headers([header::CONTENT_TYPE])
         .max_age(std::time::Duration::from_secs(600))
 }

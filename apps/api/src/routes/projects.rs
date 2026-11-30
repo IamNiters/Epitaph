@@ -23,6 +23,7 @@ pub struct UpdateBody {
     description: Option<String>,
 }
 
+/// `GET /api/v1/projects` — the caller's own projects.
 pub async fn list(
     State(state): State<AppState>,
     auth: AuthUser,
@@ -41,12 +42,13 @@ pub async fn create(
     Ok((StatusCode::CREATED, Json(project)))
 }
 
+/// Owner, or a teacher reviewing a submission of this project.
 pub async fn get(
     State(state): State<AppState>,
     auth: AuthUser,
     Path(id): Path<Uuid>,
 ) -> AppResult<Json<projects::Project>> {
-    Ok(Json(projects::find(&state.db, auth.id, id).await?))
+    Ok(Json(projects::find_readable(&state.db, auth.id, id).await?))
 }
 
 pub async fn update(
@@ -83,10 +85,6 @@ pub async fn delete(
     Path(id): Path<Uuid>,
 ) -> AppResult<StatusCode> {
     let keys = projects::delete(&state.db, auth.id, id).await?;
-    for key in keys {
-        if let Err(e) = state.storage.delete(&key).await {
-            tracing::warn!(error = ?e, key, "could not remove media file");
-        }
-    }
+    state.storage.delete_many(keys).await;
     Ok(StatusCode::NO_CONTENT)
 }
