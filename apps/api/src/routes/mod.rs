@@ -6,6 +6,7 @@ mod health;
 mod media;
 mod projects;
 mod waitlist;
+mod workflows;
 
 use axum::{
     extract::DefaultBodyLimit,
@@ -45,6 +46,14 @@ pub fn router(state: AppState) -> Router {
             ),
         )
         .route("/media/{id}", get(media::get).delete(media::delete))
+        .route(
+            "/projects/{id}/workflows",
+            get(workflows::list).post(workflows::create),
+        )
+        .route(
+            "/projects/{id}/workflows/{workflow_id}",
+            get(workflows::get).patch(workflows::update),
+        )
         .route("/media/{id}/content", get(media::content))
         // AI generation
         .route("/catalog/models", get(catalog::models))

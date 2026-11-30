@@ -131,6 +131,20 @@ Les tests d'intégration (`tests/api.rs`) jouent les parcours complets sur le vr
 - Types acceptés : png, jpeg, webp, gif, avif, mp4, webm, mov.
 - `Media` = `{ id, projectId, kind: "image" | "video", source: "upload" | "generation", generationJobId, originalFilename, contentType, sizeBytes, createdAt }`
 
+### Workflows 🔒
+
+Graphes de nœuds de l'atelier, enregistrés par projet (propriétaire uniquement).
+
+| Méthode | Route | Corps | Réponse |
+|---|---|---|---|
+| GET | `/projects/{id}/workflows` | — | `200 WorkflowSummary[]` (sans le graphe) |
+| POST | `/projects/{id}/workflows` | `{ name, graph }` | `201 Workflow` |
+| GET | `/projects/{id}/workflows/{workflowId}` | — | `200 Workflow` |
+| PATCH | `/projects/{id}/workflows/{workflowId}` | `{ name?, graph }` | `200 Workflow` |
+
+- `graph` = `{ nodes: [{ id, … }], edges: [{ id, source, target, … }], … }` : identifiants non vides et uniques, `source`/`target` doivent désigner un nœud existant ; les autres champs (`type`, `data`, `position`, `viewport`…) sont libres.
+- `WorkflowSummary` = `{ id, projectId, name, createdAt, updatedAt }` ; `Workflow` = `WorkflowSummary` + `graph`.
+
 ### Génération IA
 
 | Méthode | Route | Corps | Réponse |

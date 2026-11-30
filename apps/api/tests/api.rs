@@ -900,3 +900,68 @@ async fn errors_use_json_envelope(db: PgPool) {
     assert_eq!(health["status"], "ok");
     assert_eq!(health["checks"]["storage"]["backend"], "local");
 }
+
+// --- Workflows -----------------------------------------------------------------
+
+#[sqlx::test]
+async fn workflows_are_saved_per_project(db: PgPool) {
+    let app = spawn_app(db, None, |_| {}).await;
+    let alice = app.signup("flow@example.com").await;
+    let eve = app.signup("flow-eve@example.com").await;
+    let project = app.project(&alice, "Flows").await;
+    let base = format!("/api/v1/projects/{project}/workflows");
+
+    let graph = json!({
+        "nodes": [{"id": "p", "type": "prompt", "data": {"text": "un renard"}},
+                  {"id": "g", "type": "generate", "data": {}}],
+        "edges": [{"id": "e", "source": "p", "target": "g"}],
+        "viewport": {"x": 0, "y": 0, "zoom": 1}
+    });
+    let bad = app
+        .post(&base, &alice, json!({"name": "x", "graph": {"nodes": [], "edges": [{"id": "e", "source": "a", "target": "b"}]}}))
+        .await;
+    assert_eq!(bad.status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    let created = app
+        .post(&base, &alice, json!({"name": "Pipeline", "graph": graph}))
+        .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{:?}", created.json());
+    let wf = id(&created.json());
+    assert_eq!(created.json()["projectId"], project.as_str());
+
+    let list = app.get(&base, &alice).await.json();
+    assert_eq!(list.as_array().unwrap().len(), 1);
+    assert!(
+        list[0].get("graph").is_none(),
+        "list returns summaries only"
+    );
+
+    let updated = app
+        .call(
+            Method::PATCH,
+            &format!("{base}/{wf}"),
+            Some(&alice),
+            Some(json!({"name": "Pipeline v2", "graph": {"nodes": [], "edges": []}})),
+        )
+        .await;
+    assert_eq!(updated.status, StatusCode::OK);
+    let fetched = app.get(&format!("{base}/{wf}"), &alice).await.json();
+    assert_eq!(fetched["name"], "Pipeline v2");
+    assert_eq!(fetched["graph"]["nodes"], json!([]));
+
+    assert_eq!(app.get(&base, &eve).await.status, StatusCode::NOT_FOUND);
+    assert_eq!(
+        app.get(&format!("{base}/{wf}"), &eve).await.status,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        app.post(
+            &base,
+            &eve,
+            json!({"name": "intrus", "graph": {"nodes": [], "edges": []}})
+        )
+        .await
+        .status,
+        StatusCode::NOT_FOUND
+    );
+}

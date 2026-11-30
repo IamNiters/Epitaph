@@ -8,3 +8,4 @@ pub mod sessions;
 pub mod users;
 pub mod validation;
 pub mod waitlist;
+pub mod workflows;
