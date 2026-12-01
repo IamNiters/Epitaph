@@ -11,6 +11,7 @@ const LayerPage = lazy(() => import('./pages/LayerPage').then(({ LayerPage }) =>
 const GraphLabsPage = lazy(() => import('./pages/graphlabs/GraphLabsPage').then(({ GraphLabsPage }) => ({ default: GraphLabsPage })))
 const GraphLabsStudio = lazy(() => import('./pages/graphlabs/GraphLabsStudio').then(({ GraphLabsStudio }) => ({ default: GraphLabsStudio })))
 const LayerStudio = lazy(() => import('./pages/layer-studio/LayerStudio').then(({ LayerStudio }) => ({ default: LayerStudio })))
+const HubPage = lazy(() => import('./pages/HubPage').then(({ HubPage }) => ({ default: HubPage })))
 const AulaApp = lazy(() => import('./pages/aula/AulaApp').then(({ AulaApp }) => ({ default: AulaApp })))
 const DesignSystem = lazy(() => import('./design-system'))
 
@@ -20,6 +21,7 @@ export function App() {
       <BrowserRouter>
         <Routes>
           <Route path="/" element={<LandingPage />} />
+          <Route path="/espace" element={<Suspense fallback={<p role="status">Chargement de votre espace…</p>}><HubPage /></Suspense>} />
           <Route path="/admin" element={<AdminPage />} />
           <Route path="/reset-password" element={<ResetPasswordPage />} />
           <Route path="/app" element={<WorkspacePage initialView="atelier" />} />
