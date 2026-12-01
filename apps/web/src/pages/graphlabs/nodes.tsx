@@ -335,16 +335,24 @@ function GenerateBody({
   const model = catalog.find((m) => m.id === node.data.model)
   const running = node.data.status === 'running' || node.data.status === 'queued'
   const prompt = promptFor(graph, node.id)
+  const imageCount = imagesFor(graph, node.id).length
+  const modelTip = (item: CatalogModel) => {
+    const { min, max } = item.imageInputs
+    const inputs = max === 0 ? 'Entrée texte seule.' : `Images en entrée : ${min === max ? max : `${min} à ${max}`}.`
+    return `${item.description} ${inputs}`
+  }
   const blocker = blockedReason
     ? blockedReason
     : !model
-    ? 'Choisissez un modèle dans Paramètres.'
+    ? 'Choisissez un modèle.'
     : !model.available
       ? 'Ce modèle n’est pas disponible pour le moment.'
       : model.promptRequired && !prompt?.trim()
         ? 'Branchez un nœud TEXT rempli sur l’entrée Prompt.'
-        : imagesFor(graph, node.id).length < model.imageInputs.min
-          ? 'Branchez une image (nœud IMAGE ou résultat) sur l’entrée Image.'
+        : imageCount < model.imageInputs.min
+          ? `Branchez au moins ${model.imageInputs.min} image(s) sur l’entrée Image.`
+        : imageCount > model.imageInputs.max
+          ? `Ce modèle accepte au plus ${model.imageInputs.max} image(s) en entrée.`
         : model.options.some((o) => o.required && !node.data.options[o.name]?.trim())
           ? 'Renseignez les options obligatoires.'
           : null
@@ -361,49 +369,44 @@ function GenerateBody({
 
   return (
     <div className="flex flex-col gap-2.5">
-      {onOpenSettings ? (
-        <div className="flex items-center justify-between gap-2 rounded-xl border border-stone-200/80 dark:border-white/10 bg-stone-50/90 dark:bg-white/[0.04] px-2.5 py-1.5">
-          <div className="min-w-0">
-            <div className="text-[9px] font-semibold uppercase tracking-wider text-stone-400">
-              Modèle actif
-            </div>
-            <div className="text-xs font-medium text-stone-800 dark:text-stone-100 truncate">
-              {model ? model.label : 'Non configuré'}
-            </div>
-          </div>
-          <button
-            type="button"
-            onPointerDown={stop}
-            onClick={onOpenSettings}
-            title="Changer le modèle dans Paramètres"
-            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-medium text-stone-500 hover:text-stone-900 dark:hover:text-white hover:bg-stone-200/60 dark:hover:bg-white/10 shrink-0"
-          >
-            <Settings size={11} /> Paramètres
-          </button>
-        </div>
-      ) : (
+      <div className="flex items-center gap-1.5">
         <select
           aria-label="Modèle"
+          title={model && modelTip(model)}
           value={node.data.model}
+          disabled={running}
           onPointerDown={stop}
           onChange={(e) => setModel(e.target.value)}
-          className={fieldClass}
+          className={`${fieldClass} min-w-0 flex-1`}
         >
           {!model && <option value="">Choisir un modèle…</option>}
           {models.map((m) => (
-            <option key={m.id} value={m.id}>
+            <option key={m.id} value={m.id} title={modelTip(m)}>
               {m.label}
               {m.available ? '' : ' (indisponible)'}
             </option>
           ))}
         </select>
-      )}
+        {onOpenSettings && (
+          <button
+            type="button"
+            onPointerDown={stop}
+            onClick={onOpenSettings}
+            title="Modèles par défaut"
+            aria-label="Paramètres des modèles par défaut"
+            className="shrink-0 rounded-lg p-2 text-stone-500 hover:bg-stone-200/60 dark:hover:bg-white/10"
+          >
+            <Settings size={13} />
+          </button>
+        )}
+      </div>
 
       {model && model.options.length > 0 && (
         <div className="grid grid-cols-2 gap-2">
           {model.options.map((opt) => (
             <label
               key={opt.name}
+              title={OPTION_HINTS[opt.name]}
               className={`flex flex-col gap-1 text-[10px] font-semibold uppercase tracking-wider text-stone-400 ${
                 opt.values ? '' : 'col-span-2'
               }`}
@@ -411,7 +414,7 @@ function GenerateBody({
               {OPTION_LABELS[opt.name] ?? opt.name}
               {opt.values ? (
                 <select
-                  value={node.data.options[opt.name] ?? ''}
+                  value={node.data.options[opt.name] || opt.default || ''}
                   onPointerDown={stop}
                   onChange={(e) =>
                     onChange({
@@ -423,7 +426,7 @@ function GenerateBody({
                 >
                   {opt.values.map((v) => (
                     <option key={v} value={v}>
-                      {v}
+                      {opt.name === 'sound' ? (v === 'true' ? 'Avec audio' : 'Sans audio') : v}
                     </option>
                   ))}
                 </select>
@@ -479,10 +482,20 @@ function GenerateBody({
 const OPTION_LABELS: Record<string, string> = {
   aspectRatio: 'Format',
   outputFormat: 'Fichier',
+  sound: 'Audio',
   duration: 'Durée (s)',
   resolution: 'Résolution',
   imageUrl: 'Image source',
   upscaleFactor: 'Facteur',
+}
+
+const OPTION_HINTS: Record<string, string> = {
+  aspectRatio: 'Rapport largeur / hauteur de la sortie.',
+  outputFormat: 'Type de fichier de l’image générée.',
+  resolution: 'Définition de la sortie.',
+  duration: 'Longueur de la vidéo en secondes.',
+  sound: 'Génère une piste audio avec la vidéo.',
+  upscaleFactor: 'Facteur d’agrandissement de l’image.',
 }
 
 function Preview({ data, running }: { data: GenerateData; running: boolean }) {

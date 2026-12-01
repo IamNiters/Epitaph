@@ -47,6 +47,7 @@ import { BattlePromptView } from './views/BattlePromptView'
 import { ClasseView } from './views/ClasseView'
 import { DashboardView } from './views/DashboardView'
 import { GalerieView } from './views/GalerieView'
+import { QuickGenerateBar, useGalleryJobs } from './views/QuickGenerateBar'
 import { GraphLabsSidebar, type GraphLabsSectionId } from './views/GraphLabsSidebar'
 import { ParametresView, type ModelPreferences } from './views/ParametresView'
 import { RendusView } from './views/RendusView'
@@ -467,6 +468,12 @@ function Studio({
       .catch(() => setSources([]))
   }, [])
   useEffect(refreshSources, [refreshSources])
+  const addGalleryMedia = useCallback((created: Media[]) => {
+    const ids = new Set(created.map((item) => item.id))
+    setAllMedia((list) => [...created, ...list.filter((item) => !ids.has(item.id))])
+    listProjects().then(setProjects).catch(() => {})
+  }, [])
+  const galleryJobs = useGalleryJobs(addGalleryMedia, refreshSources)
 
   // Chosen source if still available; otherwise a class key, else the first.
   const sourceId = (s: PaymentSource) => `${s.scope}:${s.scopeId}`
@@ -527,10 +534,12 @@ function Studio({
     g.nodes.filter((n) => {
       if (n.type !== 'generate' || n.data.status === 'running' || n.data.status === 'queued') return false
       const model = catalog.find((m) => m.id === n.data.model)
+      const imageCount = imagesFor(g, n.id).length
       return Boolean(
         model?.available &&
           (!model.promptRequired || promptFor(g, n.id)?.trim()) &&
-          imagesFor(g, n.id).length >= model.imageInputs.min,
+          imageCount >= model.imageInputs.min &&
+          imageCount <= model.imageInputs.max,
       )
     })
 
@@ -639,7 +648,7 @@ function Studio({
 
   async function handleSaveProfile(patch: UpdateProfilePayload) {
     const updated = await onUpdateProfile(patch)
-    // Apply newly chosen default models to idle generate nodes in the open graph
+    // Apply changed defaults to idle nodes still using the previous default.
     if (
       graphRef.current &&
       (patch.defaultImageModel || patch.defaultVideoModel || patch.defaultUpscaleModel)
@@ -647,12 +656,13 @@ function Studio({
       const nextNodes = graphRef.current.nodes.map((n) => {
         if (n.type !== 'generate') return n
         if (n.data.status === 'running' || n.data.status === 'queued') return n
+        if (n.data.model !== preferredModels[n.data.kind]) return n
         const chosenId =
           n.data.kind === 'image'
-            ? updated.defaultImageModel
+            ? patch.defaultImageModel && updated.defaultImageModel
             : n.data.kind === 'video'
-              ? updated.defaultVideoModel
-              : updated.defaultUpscaleModel
+              ? patch.defaultVideoModel && updated.defaultVideoModel
+              : patch.defaultUpscaleModel && updated.defaultUpscaleModel
         if (!chosenId || chosenId === n.data.model) return n
         const spec = catalog.find((m) => m.id === chosenId)
         if (!spec) return n
@@ -768,7 +778,7 @@ function Studio({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            {activeSection === 'studio' && (
+            {(activeSection === 'studio' || activeSection === 'galerie') && (
               <>
                 {sources && sources.length === 0 && (
                   <Link
@@ -780,12 +790,13 @@ function Studio({
                   </Link>
                 )}
                 {sources && sources.length > 0 && activeSource && (
-                  <label className="hidden md:inline-flex items-center gap-1.5 text-[11px] text-stone-500 dark:text-stone-400">
-                    Payer avec
+                  <label className="inline-flex items-center gap-1.5 text-[11px] text-stone-500 dark:text-stone-400">
+                    <span className="hidden md:inline">Payer avec</span>
                     <select
+                      aria-label="Payer avec"
                       value={sourceId(activeSource)}
                       onChange={(e) => choosePayWith(e.target.value)}
-                      className="rounded-full border border-stone-200 dark:border-white/10 bg-white/80 dark:bg-white/[0.06] px-2.5 py-1 text-[11px] font-medium text-stone-800 dark:text-stone-100 outline-none"
+                      className="max-w-32 md:max-w-none rounded-full border border-stone-200 dark:border-white/10 bg-white/80 dark:bg-white/[0.06] px-2.5 py-1 text-[11px] font-medium text-stone-800 dark:text-stone-100 outline-none"
                     >
                       {sources.map((s) => (
                         <option key={sourceId(s)} value={sourceId(s)}>
@@ -796,6 +807,10 @@ function Studio({
                     </select>
                   </label>
                 )}
+              </>
+            )}
+            {activeSection === 'studio' && (
+              <>
                 <button
                   type="button"
                   disabled={!graph || readyCount === 0}
@@ -897,19 +912,30 @@ function Studio({
         )}
 
         {activeSection === 'galerie' && (
-          <GalerieView
-            media={allMedia}
-            projects={projects}
-            selectedProjectId={galleryFolderFilter}
-            galleryPublic={galleryPublic}
-            uploading={uploading}
-            onSelectProject={setGalleryFolderFilter}
-            onUpload={handleUpload}
-            onMediaChange={setAllMedia}
-            onToggleGlobalPrivacy={async (next) => {
-              await handleSaveProfile({ galleryPublic: next })
-            }}
-          />
+          <>
+            <GalerieView
+              media={allMedia}
+              projects={projects}
+              selectedProjectId={galleryFolderFilter}
+              galleryPublic={galleryPublic}
+              uploading={uploading}
+              onSelectProject={setGalleryFolderFilter}
+              onUpload={handleUpload}
+              onMediaChange={setAllMedia}
+              onToggleGlobalPrivacy={async (next) => {
+                await handleSaveProfile({ galleryPublic: next })
+              }}
+            />
+            <div className="shrink-0 px-4 pb-4 pt-2">
+              <QuickGenerateBar
+                catalog={catalog}
+                projectId={galleryFolderFilter ?? projects.find((project) => project.id === projectId)?.id ?? projects[0]?.id ?? null}
+                billing={activeSource ? { scope: activeSource.scope, scopeId: activeSource.scopeId } : undefined}
+                noKey={sources !== null && sources.length === 0}
+                jobs={galleryJobs}
+              />
+            </div>
+          </>
         )}
 
         {activeSection === 'rendus' && (

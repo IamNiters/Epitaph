@@ -73,6 +73,20 @@ const VEO_OPTIONS: &[OptionSpec] = &[
     },
 ];
 
+const KLING_DURATION: OptionSpec = OptionSpec {
+    name: "duration",
+    values: Some(&["5", "10"]),
+    default: Some("5"),
+    required: false,
+};
+
+const KLING_SOUND: OptionSpec = OptionSpec {
+    name: "sound",
+    values: Some(&["false", "true"]),
+    default: Some("false"),
+    required: false,
+};
+
 pub const MODELS: &[ModelSpec] = &[
     ModelSpec {
         id: "flux-kontext-pro",
@@ -107,6 +121,34 @@ pub const MODELS: &[ModelSpec] = &[
         }],
     },
     ModelSpec {
+        id: "nano-banana-2",
+        kind: "image",
+        label: "Nano Banana 2",
+        description: "Crée des images jusqu’en 4K à partir d’un prompt et de dix images de référence au maximum.",
+        prompt_required: true,
+        image_inputs: ImageInputs { min: 0, max: 10 },
+        options: &[
+            OptionSpec {
+                name: "aspectRatio",
+                values: Some(&["auto", "1:1", "2:3", "3:2", "1:4", "4:1", "3:4", "4:3", "4:5", "5:4", "1:8", "8:1", "9:16", "16:9", "21:9"]),
+                default: Some("auto"),
+                required: false,
+            },
+            OptionSpec {
+                name: "resolution",
+                values: Some(&["1K", "2K", "4K"]),
+                default: Some("1K"),
+                required: false,
+            },
+            OptionSpec {
+                name: "outputFormat",
+                values: Some(&["jpg", "png"]),
+                default: Some("jpg"),
+                required: false,
+            },
+        ],
+    },
+    ModelSpec {
         id: "veo3-fast",
         kind: "video",
         label: "Veo 3 Fast",
@@ -123,6 +165,33 @@ pub const MODELS: &[ModelSpec] = &[
         prompt_required: true,
         image_inputs: ImageInputs { min: 0, max: 2 },
         options: VEO_OPTIONS,
+    },
+    ModelSpec {
+        id: "kling-2.6/text-to-video",
+        kind: "video",
+        label: "Kling 2.6 · Texte vers vidéo",
+        description: "Crée une vidéo de 5 ou 10 secondes à partir d’un prompt, avec audio en option.",
+        prompt_required: true,
+        image_inputs: ImageInputs { min: 0, max: 0 },
+        options: &[
+            OptionSpec {
+                name: "aspectRatio",
+                values: Some(&["16:9", "9:16", "1:1"]),
+                default: Some("16:9"),
+                required: false,
+            },
+            KLING_DURATION,
+            KLING_SOUND,
+        ],
+    },
+    ModelSpec {
+        id: "kling-2.6/image-to-video",
+        kind: "video",
+        label: "Kling 2.6 · Image vers vidéo",
+        description: "Anime une image de départ selon un prompt, avec audio en option.",
+        prompt_required: true,
+        image_inputs: ImageInputs { min: 1, max: 1 },
+        options: &[KLING_DURATION, KLING_SOUND],
     },
     ModelSpec {
         id: "image-upscale",
@@ -151,6 +220,11 @@ pub fn estimated_credits(model_id: &str, options: &BTreeMap<String, String>) -> 
         "flux-kontext-pro" => 5.0,
         "flux-kontext-max" => 10.0,
         "gpt-4o-image" => 6.0,
+        "nano-banana-2" => match opt("resolution") {
+            "4K" => 18.0,
+            "2K" => 12.0,
+            _ => 8.0,
+        },
         "veo3-fast" => match opt("resolution") {
             "1080p" => 65.0,
             _ => 60.0,
@@ -159,6 +233,11 @@ pub fn estimated_credits(model_id: &str, options: &BTreeMap<String, String>) -> 
             "1080p" => 255.0,
             _ => 250.0,
         },
+        "kling-2.6/text-to-video" | "kling-2.6/image-to-video" => {
+            let duration_factor = if opt("duration") == "10" { 2.0 } else { 1.0 };
+            let audio_factor = if opt("sound") == "true" { 2.0 } else { 1.0 };
+            63.0 * duration_factor * audio_factor
+        }
         "image-upscale" => match opt("upscaleFactor") {
             "2" => 4.0,
             _ => 12.0,
