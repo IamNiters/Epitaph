@@ -256,7 +256,13 @@ export function canConnect(
   if (!s || !t) return false
   const out = outputPorts(s).find((p) => p.id === source.handle)
   const inp = inputPorts(t, catalog).find((p) => p.id === target.handle)
-  return Boolean(out && inp && inp.accepts.includes(out.type))
+  if (!out || !inp || !inp.accepts.includes(out.type)) return false
+  if (t.type === 'generate' && inp.id === 'images') {
+    const max = catalog.find((model) => model.id === t.data.model)?.imageInputs.max ?? 1
+    const count = graph.edges.filter((edge) => edge.target === t.id && edge.targetHandle === inp.id).length
+    if (max > 1 && count >= max) return false
+  }
+  return true
 }
 
 /** Media ids wired into a generator's image input: image nodes, and the
@@ -280,8 +286,7 @@ export function imagesFor(graph: Graph, nodeId: string): string[] {
 export function connect(graph: Graph, edge: Omit<GraphEdge, 'id'>, maxImages = 1): Graph {
   const target = graph.nodes.find((n) => n.id === edge.target)
   const sameInput = graph.edges.filter((e) => e.target === edge.target && e.targetHandle === edge.targetHandle)
-  const multi =
-    target?.type === 'output' || (edge.targetHandle === 'images' && maxImages > 1 && sameInput.length < maxImages)
+  const multi = target?.type === 'output' || (edge.targetHandle === 'images' && maxImages > 1)
   const duplicate = graph.edges.some(
     (e) =>
       e.source === edge.source &&
@@ -290,6 +295,7 @@ export function connect(graph: Graph, edge: Omit<GraphEdge, 'id'>, maxImages = 1
       e.targetHandle === edge.targetHandle,
   )
   if (duplicate) return graph
+  if (target?.type === 'generate' && multi && sameInput.length >= maxImages) return graph
   const kept = multi
     ? graph.edges
     : graph.edges.filter((e) => !(e.target === edge.target && e.targetHandle === edge.targetHandle))

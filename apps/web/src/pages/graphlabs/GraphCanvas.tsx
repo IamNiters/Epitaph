@@ -57,13 +57,15 @@ type Drag =
   | { kind: 'wire'; grab: PortGrab; from: Point; cursor: Point }
 
 const ADDABLE = [
-  { key: 'prompt', label: 'Texte (prompt)', icon: Type },
-  { key: 'media', label: 'Image (galerie ou import)', icon: ImagePlus },
-  { key: 'image', label: 'Génération d’image', icon: ImageIcon },
-  { key: 'video', label: 'Génération vidéo', icon: Film },
-  { key: 'upscale', label: 'Agrandissement', icon: Wand2 },
-  { key: 'output', label: 'Sorties', icon: Inbox },
+  { key: 'prompt', label: 'Texte (prompt)', icon: Type, hint: 'Décrire l’image ou la vidéo' },
+  { key: 'media', label: 'Image (galerie ou import)', icon: ImagePlus, hint: 'Une de vos images comme référence' },
+  { key: 'image', label: 'Génération d’image', icon: ImageIcon, hint: 'Créer ou retoucher une image' },
+  { key: 'video', label: 'Génération vidéo', icon: Film, hint: 'Depuis un texte ou des images' },
+  { key: 'upscale', label: 'Agrandissement', icon: Wand2, hint: 'Augmenter la résolution' },
+  { key: 'output', label: 'Sorties', icon: Inbox, hint: 'Rassembler les résultats' },
 ] as const
+
+type AddableKey = (typeof ADDABLE)[number]['key']
 
 /** How many images a generator's image input accepts. */
 function maxImagesOf(graph: Graph, catalog: CatalogModel[], nodeId: string): number {
@@ -94,6 +96,13 @@ export function GraphCanvas({
   const [selectedEdge, setSelectedEdge] = useState<string | null>(null)
   const [drag, setDrag] = useState<Drag | null>(null)
   const [menuOpen, setMenuOpen] = useState(false)
+  // Wire dropped on empty canvas: offer compatible nodes to create there.
+  const [connectMenu, setConnectMenu] = useState<{
+    grab: PortGrab
+    from: Point
+    at: Point
+    screen: { x: number; y: number }
+  } | null>(null)
   const { viewport } = graph
 
   const toGraph = useCallback((clientX: number, clientY: number): Point => {
@@ -137,11 +146,22 @@ export function GraphCanvas({
     }
     const up = (e: PointerEvent) => {
       if (drag.kind === 'wire') {
-        const el = document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLElement>('[data-port-node]')
+        const hit = document.elementFromPoint(e.clientX, e.clientY)
+        const el = hit?.closest<HTMLElement>('[data-port-node]')
         const target = el && {
           nodeId: el.dataset.portNode!,
           handle: el.dataset.portHandle!,
           side: el.dataset.portSide as 'in' | 'out',
+        }
+        const canvas = containerRef.current
+        if (!target && hit && canvas?.contains(hit) && !hit.closest('[data-node-id], button, [role="menu"]')) {
+          const rect = canvas.getBoundingClientRect()
+          setConnectMenu({
+            grab: drag.grab,
+            from: drag.from,
+            at: toGraph(e.clientX, e.clientY),
+            screen: { x: e.clientX - rect.left, y: e.clientY - rect.top },
+          })
         }
         if (target && target.side !== drag.grab.side) {
           const [source, dest] = drag.grab.side === 'out' ? [drag.grab, target] : [target, drag.grab]
@@ -164,11 +184,14 @@ export function GraphCanvas({
       }
       setDrag(null)
     }
+    const cancel = () => setDrag(null)
     window.addEventListener('pointermove', move)
     window.addEventListener('pointerup', up)
+    window.addEventListener('pointercancel', cancel)
     return () => {
       window.removeEventListener('pointermove', move)
       window.removeEventListener('pointerup', up)
+      window.removeEventListener('pointercancel', cancel)
     }
   }, [drag, catalog, onChange, toGraph])
 
@@ -194,6 +217,7 @@ export function GraphCanvas({
         setSelectedNode(null)
         setSelectedEdge(null)
         setMenuOpen(false)
+        setConnectMenu(null)
       }
     }
     window.addEventListener('keydown', onKey)
@@ -264,7 +288,7 @@ export function GraphCanvas({
 
   // --- Adding nodes -------------------------------------------------------------
 
-  function addNode(key: (typeof ADDABLE)[number]['key']) {
+  function addNode(key: AddableKey) {
     const g = graphRef.current
     const rect = containerRef.current?.getBoundingClientRect()
     const center = rect ? toGraph(rect.left + rect.width / 2, rect.top + rect.height / 2) : { x: 200, y: 200 }
@@ -272,6 +296,69 @@ export function GraphCanvas({
       x: Math.round(center.x - NODE_WIDTH / 2 + (g.nodes.length % 4) * 24),
       y: Math.round(center.y - 120 + (g.nodes.length % 4) * 24),
     }
+    const [node, nodeCounters] = makeNode(g, key, position)
+    onChange({ ...g, nodes: [...g.nodes, node], nodeCounters })
+    setSelectedNode(node.id)
+    setMenuOpen(false)
+  }
+
+  /** Creates the chosen node at the drop point and wires it to the dragged port. */
+  function addConnected(key: AddableKey) {
+    if (!connectMenu) return
+    const g = graphRef.current
+    const { grab, at } = connectMenu
+    // New node beside the drop point: its input on the left when we drag
+    // from an output, its output on the right when we drag from an input.
+    const position = {
+      x: Math.round(grab.side === 'out' ? at.x : at.x - NODE_WIDTH),
+      y: Math.round(at.y - 40),
+    }
+    const [node, nodeCounters] = makeNode(g, key, position)
+    let next: Graph = { ...g, nodes: [...g.nodes, node], nodeCounters }
+    if (grab.side === 'out') {
+      const port = inputPorts(node, catalog).find((p) =>
+        canConnect(next, catalog, { nodeId: grab.nodeId, handle: grab.handle }, { nodeId: node.id, handle: p.id }),
+      )
+      if (port) {
+        next = connect(next, { source: grab.nodeId, sourceHandle: grab.handle, target: node.id, targetHandle: port.id })
+      }
+    } else {
+      const port = outputPorts(node).find((p) =>
+        canConnect(next, catalog, { nodeId: node.id, handle: p.id }, { nodeId: grab.nodeId, handle: grab.handle }),
+      )
+      if (port) {
+        next = connect(
+          next,
+          { source: node.id, sourceHandle: port.id, target: grab.nodeId, targetHandle: grab.handle },
+          maxImagesOf(next, catalog, grab.nodeId),
+        )
+      }
+    }
+    onChange(next)
+    setSelectedNode(node.id)
+    setConnectMenu(null)
+  }
+
+  /** Node types that can be wired to the dragged port. */
+  function connectOptions(grab: PortGrab): AddableKey[] {
+    const g = graphRef.current
+    const node = g.nodes.find((n) => n.id === grab.nodeId)
+    if (!node) return []
+    const probe = { x: 0, y: 0 }
+    return ADDABLE.map((a) => a.key).filter((key) => {
+      const [candidate] = makeNode(g, key, probe)
+      const trial: Graph = { ...g, nodes: [...g.nodes, candidate] }
+      return grab.side === 'out'
+        ? inputPorts(candidate, catalog).some((p) =>
+            canConnect(trial, catalog, { nodeId: grab.nodeId, handle: grab.handle }, { nodeId: candidate.id, handle: p.id }),
+          )
+        : outputPorts(candidate).some((p) =>
+            canConnect(trial, catalog, { nodeId: candidate.id, handle: p.id }, { nodeId: grab.nodeId, handle: grab.handle }),
+          )
+    })
+  }
+
+  function makeNode(g: Graph, key: AddableKey, position: Point): [GraphNode, Record<string, number>] {
     const [label, nodeCounters] = nextLabel(g, key)
     let node: GraphNode
     if (key === 'prompt') {
@@ -293,12 +380,11 @@ export function GraphCanvas({
         data: { kind: key, model: model?.id ?? '', options: defaultOptions(model) },
       }
     }
-    onChange({ ...g, nodes: [...g.nodes, node], nodeCounters })
-    setSelectedNode(node.id)
-    setMenuOpen(false)
+    return [node, nodeCounters]
   }
 
   // --- Derived rendering data -----------------------------------------------------
+  const compatibleNodes = connectMenu ? connectOptions(connectMenu.grab) : []
 
   const nodeById = useMemo(() => new Map(graph.nodes.map((n) => [n.id, n])), [graph.nodes])
 
@@ -394,6 +480,7 @@ export function GraphCanvas({
         setSelectedNode(null)
         setSelectedEdge(null)
         setMenuOpen(false)
+        setConnectMenu(null)
         setDrag({ kind: 'pan', start: { x: e.clientX, y: e.clientY }, origin: { x: viewport.x, y: viewport.y } })
       }}
     >
@@ -450,6 +537,16 @@ export function GraphCanvas({
               </g>
             )
           })}
+          {connectMenu && (
+            <path
+              d={connectMenu.grab.side === 'out' ? bezier(connectMenu.from, connectMenu.at) : bezier(connectMenu.at, connectMenu.from)}
+              fill="none"
+              stroke="#C8B5F5"
+              strokeWidth={2.4}
+              strokeDasharray="6 6"
+              strokeLinecap="round"
+            />
+          )}
           {drag?.kind === 'wire' && (
             <path
               d={drag.grab.side === 'out' ? bezier(drag.from, drag.cursor) : bezier(drag.cursor, drag.from)}
@@ -503,6 +600,52 @@ export function GraphCanvas({
           <p className="mat-surface rounded-2xl px-5 py-4 text-sm text-stone-500 dark:text-stone-400 max-w-sm text-center">
             Canevas vide. Ajoutez un nœud avec le bouton <strong>+</strong> à gauche.
           </p>
+        </div>
+      )}
+
+      {connectMenu && (
+        <div
+          role="menu"
+          aria-label="Connecter à"
+          onPointerDown={(e) => e.stopPropagation()}
+          className="absolute z-40 w-64 max-w-[calc(100%-16px)] max-h-[min(20rem,calc(100%-16px))] overflow-auto glass-panel rounded-2xl p-1.5 border border-white/90 dark:border-white/10 shadow-xl"
+          style={{
+            left: `max(8px, min(${connectMenu.screen.x + 8}px, 100% - 264px))`,
+            top: `max(8px, min(${connectMenu.screen.y - 20}px, 100% - ${compatibleNodes.length * 52 + 72}px))`,
+          }}
+        >
+          <p className="px-2.5 pt-1.5 pb-1 text-[10px] font-semibold uppercase tracking-wider text-stone-400">Connecter à</p>
+          {compatibleNodes.map((key) => {
+            const item = ADDABLE.find((a) => a.key === key)!
+            const Icon = item.icon
+            return (
+              <button
+                key={key}
+                role="menuitem"
+                type="button"
+                onClick={() => addConnected(key)}
+                className="flex w-full items-start gap-2.5 px-2.5 py-2 rounded-xl text-left hover:bg-stone-100 dark:hover:bg-white/10"
+              >
+                <span className="w-7 h-7 rounded-lg bg-stone-100 dark:bg-white/10 flex items-center justify-center shrink-0">
+                  <Icon size={14} className="text-stone-600 dark:text-stone-300" />
+                </span>
+                <span className="min-w-0">
+                  <span className="block text-xs font-semibold text-stone-800 dark:text-stone-100">{item.label}</span>
+                  <span className="block text-[10px] text-stone-500">{item.hint}</span>
+                </span>
+              </button>
+            )
+          })}
+          {compatibleNodes.length === 0 && (
+            <p className="px-2.5 py-2 text-[11px] text-stone-500">Aucun nœud compatible avec ce port.</p>
+          )}
+          <button
+            type="button"
+            onClick={() => setConnectMenu(null)}
+            className="mt-1 px-2.5 py-1.5 rounded-xl text-[11px] text-stone-500 hover:bg-stone-100 dark:hover:bg-white/10 text-left"
+          >
+            Annuler (Échap)
+          </button>
         </div>
       )}
 

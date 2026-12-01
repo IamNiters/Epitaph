@@ -94,6 +94,16 @@ pub fn task_body(request: &GenerationRequest) -> Option<Value> {
                 (!request.image_urls.is_empty()).then(|| json!(request.image_urls)),
             )
         }),
+        "nano-banana-2" => json!({
+            "model": request.model,
+            "input": {
+                "prompt": request.prompt,
+                "image_input": request.image_urls,
+                "aspect_ratio": opt("aspectRatio"),
+                "resolution": opt("resolution"),
+                "output_format": opt("outputFormat"),
+            }
+        }),
         "veo3-fast" | "veo3-quality" => json!({
             "model": "veo-3-1",
             "input": {
@@ -112,6 +122,19 @@ pub fn task_body(request: &GenerationRequest) -> Option<Value> {
                 "enable_translation": true,
             }
         }),
+        "kling-2.6/text-to-video" | "kling-2.6/image-to-video" => {
+            let mut input = json!({
+                "prompt": request.prompt,
+                "duration": opt("duration"),
+                "sound": opt("sound") == "true",
+            });
+            if request.model == "kling-2.6/text-to-video" {
+                input["aspect_ratio"] = json!(opt("aspectRatio"));
+            } else {
+                input["image_urls"] = json!(request.image_urls);
+            }
+            json!({ "model": request.model, "input": input })
+        }
         "image-upscale" => json!({
             "model": "kie/image-upscale",
             "input": {
@@ -286,6 +309,41 @@ mod tests {
         assert_eq!(veo["input"]["image_urls"][0], "https://a/1.png");
         let up = task_body(&req("image-upscale", &["https://a/1.png"])).unwrap();
         assert_eq!(up["input"]["image_url"], "https://a/1.png");
+    }
+
+    #[test]
+    fn maps_market_image_and_video_options() {
+        let body = |id, overrides: Value, images: &[&str]| {
+            let model = crate::modules::catalog::find(id).unwrap();
+            let options =
+                crate::modules::catalog::resolve_options(model, overrides.as_object()).unwrap();
+            task_body(&GenerationRequest {
+                model: id.into(),
+                prompt: "Un plan fixe".into(),
+                options,
+                image_urls: images.iter().map(|url| url.to_string()).collect(),
+            })
+            .unwrap()
+        };
+        let nano = body("nano-banana-2", json!({"resolution": "4K"}), &[]);
+        assert_eq!(nano["input"]["resolution"], "4K");
+        assert_eq!(nano["input"]["image_input"], json!([]));
+        assert_eq!(nano["input"]["output_format"], "jpg");
+
+        let text = body(
+            "kling-2.6/text-to-video",
+            json!({"sound": "true", "duration": "10", "aspectRatio": "9:16"}),
+            &[],
+        );
+        assert_eq!(text["input"]["duration"], "10");
+        assert_eq!(text["input"]["sound"], true);
+        assert_eq!(text["input"]["aspect_ratio"], "9:16");
+        assert!(text["input"].get("image_urls").is_none());
+
+        let image = body("kling-2.6/image-to-video", json!({}), &["https://a/1.png"]);
+        assert_eq!(image["input"]["image_urls"], json!(["https://a/1.png"]));
+        assert_eq!(image["input"]["sound"], false);
+        assert!(image["input"].get("aspect_ratio").is_none());
     }
 
     #[test]
