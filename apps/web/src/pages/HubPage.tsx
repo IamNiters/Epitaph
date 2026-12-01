@@ -2,9 +2,10 @@
 // opens every studio; this page lists them, usable ones first.
 
 import { useEffect, useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, NavLink, useNavigate } from 'react-router-dom'
 import { ArrowRight, Loader2, LogOut, Moon, Sun } from 'lucide-react'
 import { AuthModal } from '../components/AuthModal'
+import { ProviderKeysSettings } from '../components/settings/ProviderKeysSettings'
 import { HUB_APPS, type HubAppItem } from '../components/landing/EpitaphHubShowcase'
 import { useAuth } from '../context/AuthContext'
 import { useTheme } from './graphlabs/useTheme'
@@ -23,7 +24,8 @@ const ROLE_LABEL: Record<string, string> = {
   admin: 'Administration',
 }
 
-export function HubPage() {
+/** `view`: the app list (`/espace`) or keys & budgets (`/espace/parametres`). */
+export function HubPage({ view = 'apps' }: { view?: 'apps' | 'settings' }) {
   const { user, loading, signOut } = useAuth()
   const [theme, toggleTheme] = useTheme()
   const [authOpen, setAuthOpen] = useState(false)
@@ -97,6 +99,33 @@ export function HubPage() {
               </p>
             </section>
 
+            <nav aria-label="Mon espace" className="flex gap-1 border-b border-stone-200/80 dark:border-white/10 -mt-4">
+              {[
+                { to: '/espace', label: 'Applications' },
+                { to: '/espace/parametres', label: 'Clés API et budgets' },
+              ].map((tab) => (
+                <NavLink
+                  key={tab.to}
+                  to={tab.to}
+                  end
+                  className={({ isActive }) =>
+                    `px-4 py-2 text-sm font-medium -mb-px border-b-2 ${
+                      isActive
+                        ? 'border-stone-900 dark:border-stone-100 text-stone-900 dark:text-stone-100'
+                        : 'border-transparent text-stone-500 hover:text-stone-800 dark:hover:text-stone-200'
+                    }`
+                  }
+                >
+                  {tab.label}
+                </NavLink>
+              ))}
+            </nav>
+
+            {view === 'settings' ? (
+              <ProviderKeysSettings />
+            ) : (
+            <>
+
             <section>
               <h2 className="text-sm font-semibold uppercase tracking-wide text-stone-500 dark:text-stone-400 mb-3">Applications disponibles</h2>
               <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -133,6 +162,8 @@ export function HubPage() {
                 Ouvrir l’atelier en mode local
               </Link>
             </p>
+            </>
+            )}
           </>
         )}
       </main>

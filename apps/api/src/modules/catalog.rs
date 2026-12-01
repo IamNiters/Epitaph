@@ -134,6 +134,33 @@ pub const MODELS: &[ModelSpec] = &[
     },
 ];
 
+/// KIE credits a generation is expected to cost (https://kie.ai/pricing,
+/// 1 credit ≈ $0.005). Used to check budgets before submitting; the actual
+/// charge reported by KIE (`creditsConsumed`) replaces it once the job ends.
+/// Upscaling is billed on output pixels, unknown in advance: the estimate
+/// assumes the larger tier for each factor.
+pub fn estimated_credits(model_id: &str, options: &BTreeMap<String, String>) -> f64 {
+    let opt = |k: &str| options.get(k).map(String::as_str).unwrap_or("");
+    match model_id {
+        "flux-kontext-pro" => 5.0,
+        "flux-kontext-max" => 10.0,
+        "gpt-4o-image" => 6.0,
+        "veo3-fast" => match opt("resolution") {
+            "1080p" => 65.0,
+            _ => 60.0,
+        },
+        "veo3-quality" => match opt("resolution") {
+            "1080p" => 255.0,
+            _ => 250.0,
+        },
+        "image-upscale" => match opt("upscaleFactor") {
+            "2" => 4.0,
+            _ => 12.0,
+        },
+        _ => 0.0,
+    }
+}
+
 pub fn find(id: &str) -> Option<&'static ModelSpec> {
     MODELS.iter().find(|m| m.id == id)
 }

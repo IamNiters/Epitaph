@@ -25,7 +25,8 @@ pub async fn health(State(state): State<AppState>) -> (StatusCode, Json<Value>) 
             "checks": {
                 "database": up(db_ok),
                 "storage": { "backend": state.storage.backend(), "status": up(storage_ok) },
-                "aiProvider": state.ai.name().unwrap_or("not_configured"),
+                "aiProvider": state.ai.name(),
+                "providerKeys": if state.secrets.is_some() { "enabled" } else { "disabled" },
             }
         })),
     )

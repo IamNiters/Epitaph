@@ -3,7 +3,7 @@ use serde::Serialize;
 
 use crate::{
     extract::Json,
-    modules::catalog::{ModelSpec, MODELS},
+    modules::catalog::{estimated_credits, resolve_options, ModelSpec, MODELS},
     state::AppState,
 };
 
@@ -12,13 +12,16 @@ use crate::{
 pub struct ModelView {
     #[serde(flatten)]
     spec: &'static ModelSpec,
-    /// True only when a configured provider actually serves this model.
+    /// True when the provider serves this model. Whether the caller can pay
+    /// for it is in `GET /billing/sources`.
     available: bool,
+    /// Expected KIE credits with default options.
+    credits_estimate: f64,
 }
 
 #[derive(Serialize)]
 pub struct CatalogResponse {
-    provider: Option<&'static str>,
+    provider: &'static str,
     models: Vec<ModelView>,
 }
 
@@ -30,7 +33,11 @@ pub async fn models(State(state): State<AppState>) -> Json<CatalogResponse> {
             .iter()
             .map(|spec| ModelView {
                 spec,
-                available: state.ai.name().is_some() && state.ai.supports(spec.id),
+                available: state.ai.supports(spec.id),
+                credits_estimate: estimated_credits(
+                    spec.id,
+                    &resolve_options(spec, None).unwrap_or_default(),
+                ),
             })
             .collect(),
     })

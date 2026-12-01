@@ -90,10 +90,12 @@ export interface CatalogModel {
   promptRequired: boolean
   options: ModelOption[]
   available: boolean
+  /** Expected KIE credits with default options. */
+  creditsEstimate: number
 }
 
 export const fetchCatalog = () =>
-  apiRequest<{ provider: string | null; models: CatalogModel[] }>('/catalog/models')
+  apiRequest<{ provider: string; models: CatalogModel[] }>('/catalog/models')
 
 // --- Generations ---------------------------------------------------------------
 
@@ -109,6 +111,10 @@ export interface GenerationJob {
   status: JobStatus
   error: string | null
   provider: string | null
+  billingScope: 'user' | 'organization' | 'class' | null
+  billingScopeId: string | null
+  creditsEstimated: number
+  creditsUsed: number | null
   createdAt: string
   updatedAt: string
   outputs: Media[]
@@ -119,6 +125,8 @@ export const startGeneration = (payload: {
   prompt: string
   projectId: string
   options?: Record<string, string>
+  /** Payment source from GET /billing/sources; the API picks the first one if omitted. */
+  billing?: { scope: 'user' | 'organization' | 'class'; scopeId?: string }
 }) =>
   apiRequest<GenerationJob>('/generations', {
     method: 'POST',
