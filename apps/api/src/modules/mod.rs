@@ -8,6 +8,7 @@ pub mod documents;
 pub mod education;
 pub mod generations;
 pub mod media;
+pub mod media_links;
 pub mod password_resets;
 pub mod projects;
 pub mod sessions;

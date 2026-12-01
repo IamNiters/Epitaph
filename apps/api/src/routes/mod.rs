@@ -85,6 +85,8 @@ pub fn router(state: AppState) -> Router {
             get(workflows::get).patch(workflows::update),
         )
         .route("/media/{id}/content", get(media::content))
+        // Signed temporary links for AI providers (no session)
+        .route("/public/media/{id}", get(media::public_content))
         // AI generation
         .route("/catalog/models", get(catalog::models))
         .route(

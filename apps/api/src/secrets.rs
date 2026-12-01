@@ -14,6 +14,8 @@ use crate::error::{AppError, AppResult};
 #[derive(Clone)]
 pub struct SecretBox {
     cipher: Aes256Gcm,
+    /// Separate key for signing temporary links, derived from the master key.
+    link_key: [u8; 32],
 }
 
 pub struct Sealed {
@@ -32,6 +34,13 @@ impl SecretBox {
         }
         Ok(Self {
             cipher: Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(&raw)),
+            link_key: {
+                use sha2::{Digest, Sha256};
+                let mut h = Sha256::new();
+                h.update(b"epitaph/media-links/v1");
+                h.update(&raw);
+                h.finalize().into()
+            },
         })
     }
 
@@ -60,6 +69,29 @@ impl SecretBox {
                 ))
             })?;
         String::from_utf8(plain).map_err(|e| AppError::Internal(e.into()))
+    }
+}
+
+impl SecretBox {
+    /// Hex HMAC-SHA256 of `message` with the link key.
+    pub fn sign(&self, message: &str) -> String {
+        use hmac::{Hmac, Mac};
+        let mut mac = <Hmac<sha2::Sha256> as Mac>::new_from_slice(&self.link_key)
+            .expect("HMAC accepts any key length");
+        mac.update(message.as_bytes());
+        hex::encode(mac.finalize().into_bytes())
+    }
+
+    /// Constant-time check of a signature made by `sign`.
+    pub fn verify(&self, message: &str, signature: &str) -> bool {
+        use hmac::{Hmac, Mac};
+        let Ok(expected) = hex::decode(signature) else {
+            return false;
+        };
+        let mut mac = <Hmac<sha2::Sha256> as Mac>::new_from_slice(&self.link_key)
+            .expect("HMAC accepts any key length");
+        mac.update(message.as_bytes());
+        mac.verify_slice(&expected).is_ok()
     }
 }
 

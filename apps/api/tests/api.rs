@@ -52,6 +52,8 @@ struct FakeProvider {
     submitted: Mutex<Vec<String>>,
     /// API keys used for each submission, in order.
     keys: Mutex<Vec<String>>,
+    /// Input image URLs of each submission.
+    images: Mutex<Vec<Vec<String>>>,
 }
 
 impl FakeProvider {
@@ -60,6 +62,7 @@ impl FakeProvider {
             outcome: Mutex::new(None),
             submitted: Mutex::new(vec![]),
             keys: Mutex::new(vec![]),
+            images: Mutex::new(vec![]),
         })
     }
     fn finish_with(&self, state: TaskState) {
@@ -81,6 +84,7 @@ impl GenerationProvider for FakeProvider {
         request: &GenerationRequest,
     ) -> Result<String, ProviderError> {
         self.keys.lock().unwrap().push(api_key.to_owned());
+        self.images.lock().unwrap().push(request.image_urls.clone());
         if request.prompt.contains("insufficient") {
             return Err(ProviderError::InsufficientCredits);
         }
@@ -1730,4 +1734,76 @@ async fn organization_keys_are_managed_by_admins(db: PgPool) {
     assert_eq!(job.status, StatusCode::ACCEPTED, "{:?}", job.json());
     assert_eq!(job.json()["billingScope"], "organization");
     assert_eq!(job.json()["creditsEstimated"], 6.0);
+}
+
+#[sqlx::test]
+async fn input_images_are_sent_as_signed_temporary_links(db: PgPool) {
+    let fake = FakeProvider::new();
+    let app = spawn_app(db, Some(fake.clone()), |c| {
+        c.public_app_url = "https://epitaph.test".into()
+    })
+    .await;
+    let alice = app.signup("img-alice@example.com").await;
+    let bob = app.signup("img-bob@example.com").await;
+    app.call(
+        Method::PUT,
+        "/api/v1/billing/keys/me",
+        Some(&alice),
+        Some(json!({"apiKey": "kie-alice"})),
+    )
+    .await;
+    let project = app.project(&alice, "Refs").await;
+    let image = id(&app.upload(&alice, &project, "image/png", PNG).await.json());
+    let bob_project = app.project(&bob, "Bob").await;
+    let bob_image = id(&app
+        .upload(&bob, &bob_project, "image/png", PNG)
+        .await
+        .json());
+
+    let generate = |model: &str, ids: Vec<&str>| {
+        app.post(
+            "/api/v1/generations",
+            &alice,
+            json!({"model": model, "prompt": "en aquarelle", "projectId": project, "inputMediaIds": ids}),
+        )
+    };
+    // Upscaling needs exactly one image; Flux takes at most one.
+    assert_eq!(
+        generate("image-upscale", vec![]).await.status,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    assert_eq!(
+        generate("flux-kontext-pro", vec![&image, &image])
+            .await
+            .status,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    // Someone else's media cannot be used.
+    assert_eq!(
+        generate("flux-kontext-pro", vec![&bob_image]).await.status,
+        StatusCode::NOT_FOUND
+    );
+
+    let job = generate("flux-kontext-pro", vec![&image]).await;
+    assert_eq!(job.status, StatusCode::ACCEPTED, "{:?}", job.json());
+    assert_eq!(job.json()["options"]["inputMediaIds"], image.as_str());
+    let url = fake.images.lock().unwrap()[0][0].clone();
+    let prefix = format!("https://epitaph.test/api/v1/public/media/{image}?exp=");
+    assert!(url.starts_with(&prefix), "{url}");
+
+    // The provider can fetch the link without a session; tampering fails.
+    let path = url.trim_start_matches("https://epitaph.test");
+    let fetched = app.call(Method::GET, path, None, None).await;
+    assert_eq!(fetched.status, StatusCode::OK);
+    assert_eq!(fetched.bytes, PNG);
+    let tampered = path.replace(&image, &bob_image);
+    assert_eq!(
+        app.call(Method::GET, &tampered, None, None).await.status,
+        StatusCode::NOT_FOUND
+    );
+    let unsigned = format!("/api/v1/public/media/{image}?exp=9999999999&sig=00");
+    assert_eq!(
+        app.call(Method::GET, &unsigned, None, None).await.status,
+        StatusCode::NOT_FOUND
+    );
 }
