@@ -50,6 +50,8 @@ impl Mailer for CaptureMailer {
 struct FakeProvider {
     outcome: Mutex<Option<TaskState>>,
     submitted: Mutex<Vec<String>>,
+    /// API keys used for each submission, in order.
+    keys: Mutex<Vec<String>>,
 }
 
 impl FakeProvider {
@@ -57,6 +59,7 @@ impl FakeProvider {
         Arc::new(Self {
             outcome: Mutex::new(None),
             submitted: Mutex::new(vec![]),
+            keys: Mutex::new(vec![]),
         })
     }
     fn finish_with(&self, state: TaskState) {
@@ -66,20 +69,32 @@ impl FakeProvider {
 
 #[async_trait]
 impl GenerationProvider for FakeProvider {
-    fn name(&self) -> Option<&'static str> {
-        Some("fake")
+    fn name(&self) -> &'static str {
+        "fake"
     }
     fn supports(&self, _model: &str) -> bool {
         true
     }
-    async fn submit(&self, request: &GenerationRequest) -> Result<String, ProviderError> {
+    async fn submit(
+        &self,
+        api_key: &str,
+        request: &GenerationRequest,
+    ) -> Result<String, ProviderError> {
+        self.keys.lock().unwrap().push(api_key.to_owned());
         if request.prompt.contains("insufficient") {
             return Err(ProviderError::InsufficientCredits);
         }
         self.submitted.lock().unwrap().push(request.model.clone());
         Ok("task-1".into())
     }
-    async fn status(&self, _task: &str) -> Result<TaskState, ProviderError> {
+    async fn balance(&self, api_key: &str) -> Result<f64, ProviderError> {
+        if api_key.starts_with("bad") {
+            Err(ProviderError::InvalidKey)
+        } else {
+            Ok(1000.0)
+        }
+    }
+    async fn status(&self, _key: &str, _task: &str) -> Result<TaskState, ProviderError> {
         Ok(self
             .outcome
             .lock()
@@ -517,12 +532,8 @@ async fn generation_is_unavailable_without_provider(db: PgPool) {
     let project = app.project(&cookie, "P").await;
 
     let catalog = app.get("/api/v1/catalog/models", &cookie).await.json();
-    assert_eq!(catalog["provider"], Value::Null);
-    assert!(catalog["models"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .all(|m| m["available"] == false));
+    assert_eq!(catalog["provider"], "kie");
+    assert_eq!(catalog["models"][0]["creditsEstimate"], 5.0);
 
     let res = app
         .post(
@@ -552,6 +563,15 @@ async fn generation_flow_stores_results_as_media(db: PgPool) {
     let app = spawn_app(db, Some(fake.clone()), |_| {}).await;
     let cookie = app.signup("maker@example.com").await;
     let project = app.project(&cookie, "Gen").await;
+    let key = app
+        .call(
+            Method::PUT,
+            "/api/v1/billing/keys/me",
+            Some(&cookie),
+            Some(json!({"apiKey": "kie-maker-key"})),
+        )
+        .await;
+    assert_eq!(key.status, StatusCode::OK, "{:?}", key.json());
 
     let invalid = app
         .post(
@@ -593,6 +613,7 @@ async fn generation_flow_stores_results_as_media(db: PgPool) {
 
     fake.finish_with(TaskState::Succeeded {
         urls: vec![serve_result().await],
+        credits: Some(4.5),
     });
     sqlx::query("UPDATE generation_jobs SET next_poll_at = now()")
         .execute(&app.state.db)
@@ -605,6 +626,13 @@ async fn generation_flow_stores_results_as_media(db: PgPool) {
         .await
         .json();
     assert_eq!(done["status"], "succeeded", "{done:?}");
+    assert_eq!(done["creditsEstimated"], 5.0);
+    assert_eq!(
+        done["creditsUsed"], 4.5,
+        "actual charge replaces the estimate"
+    );
+    assert_eq!(done["billingScope"], "user");
+    assert_eq!(fake.keys.lock().unwrap()[0], "kie-maker-key");
     let output = &done["outputs"][0];
     assert_eq!(output["source"], "generation");
     assert_eq!(output["generationJobId"], job_id.as_str());
@@ -1450,4 +1478,256 @@ async fn class_galleries_are_private_by_default(db: PgPool) {
         .await;
     assert_eq!(open.status, StatusCode::OK);
     assert_eq!(app.get(&content, &ben).await.bytes, PNG);
+}
+
+// --- Provider keys and budgets ----------------------------------------------
+
+impl TestApp {
+    async fn put_json(&self, path: &str, cookie: &str, body: Value) -> Res {
+        self.call(Method::PUT, path, Some(cookie), Some(body)).await
+    }
+
+    async fn generate(&self, cookie: &str, project: &str, billing: Value) -> Res {
+        self.post(
+            "/api/v1/generations",
+            cookie,
+            json!({"model": "flux-kontext-pro", "prompt": "un renard", "projectId": project, "billing": billing}),
+        )
+        .await
+    }
+}
+
+#[sqlx::test]
+async fn personal_keys_are_validated_encrypted_and_never_returned(db: PgPool) {
+    let fake = FakeProvider::new();
+    let app = spawn_app(db, Some(fake), |_| {}).await;
+    let alice = app.signup("key-alice@example.com").await;
+
+    assert!(app
+        .get("/api/v1/billing/keys/me", &alice)
+        .await
+        .json()
+        .is_null());
+    let bad = app
+        .put_json(
+            "/api/v1/billing/keys/me",
+            &alice,
+            json!({"apiKey": "bad-key-0000"}),
+        )
+        .await;
+    assert_eq!(bad.status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    let saved = app
+        .put_json(
+            "/api/v1/billing/keys/me",
+            &alice,
+            json!({"apiKey": "kie-secret-abcd", "monthlyLimit": 100}),
+        )
+        .await;
+    assert_eq!(saved.status, StatusCode::OK, "{:?}", saved.json());
+    let body = String::from_utf8(saved.bytes.clone()).unwrap();
+    assert!(!body.contains("kie-secret"), "the key is never sent back");
+    assert_eq!(saved.json()["hint"], "••••abcd");
+    assert_eq!(saved.json()["monthlyLimit"], 100.0);
+
+    let stored: Vec<u8> = sqlx::query_scalar("SELECT ciphertext FROM provider_keys")
+        .fetch_one(&app.state.db)
+        .await
+        .unwrap();
+    assert!(
+        !String::from_utf8_lossy(&stored).contains("kie-secret"),
+        "encrypted at rest"
+    );
+
+    let balance = app.get("/api/v1/billing/keys/me/balance", &alice).await;
+    assert_eq!(balance.json()["credits"], 1000.0);
+
+    let sources = app.get("/api/v1/billing/sources", &alice).await.json();
+    assert_eq!(sources[0]["scope"], "user");
+    assert_eq!(sources[0]["remaining"], 100.0);
+
+    // Removing the limit keeps the key.
+    let unlimited = app
+        .put_json(
+            "/api/v1/billing/keys/me",
+            &alice,
+            json!({"monthlyLimit": null}),
+        )
+        .await;
+    assert!(unlimited.json()["monthlyLimit"].is_null());
+    assert_eq!(unlimited.json()["hint"], "••••abcd");
+
+    let deleted = app
+        .call(
+            Method::DELETE,
+            "/api/v1/billing/keys/me",
+            Some(&alice),
+            None,
+        )
+        .await;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT);
+    assert_eq!(
+        app.get("/api/v1/billing/sources", &alice).await.json(),
+        json!([])
+    );
+}
+
+#[sqlx::test]
+async fn class_keys_and_member_budgets(db: PgPool) {
+    let fake = FakeProvider::new();
+    let app = spawn_app(db, Some(fake.clone()), |_| {}).await;
+    let teacher = app.signup("cb-teacher@example.com").await;
+    let ana = app.signup("cb-ana@example.com").await;
+    let outsider = app.signup("cb-out@example.com").await;
+    let class = class_with(&app, &teacher, &[&ana]).await;
+    let ana_id = id(&app.get("/api/v1/auth/me", &ana).await.json());
+    let key_path = format!("/api/v1/billing/keys/class/{class}");
+
+    // Only teachers manage the class key.
+    let denied = app
+        .put_json(&key_path, &ana, json!({"apiKey": "kie-class-key"}))
+        .await;
+    assert_eq!(denied.status, StatusCode::FORBIDDEN);
+    let set = app
+        .put_json(
+            &key_path,
+            &teacher,
+            json!({"apiKey": "kie-class-key", "memberMonthlyLimit": 8}),
+        )
+        .await;
+    assert_eq!(set.status, StatusCode::OK, "{:?}", set.json());
+
+    let sources = app.get("/api/v1/billing/sources", &ana).await.json();
+    assert_eq!(sources[0]["scope"], "class");
+    assert_eq!(sources[0]["name"], "Atelier IA");
+    assert_eq!(sources[0]["remaining"], 8.0);
+
+    let project = app.project(&ana, "Classe").await;
+    let billing = json!({"scope": "class", "scopeId": class});
+    let first = app.generate(&ana, &project, billing.clone()).await;
+    assert_eq!(first.status, StatusCode::ACCEPTED, "{:?}", first.json());
+    assert_eq!(fake.keys.lock().unwrap()[0], "kie-class-key");
+
+    // 5 spent of 8: a second 5-credit image would exceed the member budget.
+    let over = app.generate(&ana, &project, billing.clone()).await;
+    assert_eq!(over.status, StatusCode::PAYMENT_REQUIRED);
+    assert_eq!(over.json()["error"]["code"], "budget_exceeded");
+
+    // A teacher raises Ana's own limit.
+    let usage = app
+        .put_json(
+            &format!("{key_path}/members/{ana_id}"),
+            &teacher,
+            json!({"monthlyLimit": 20}),
+        )
+        .await
+        .json();
+    let ana_usage = usage
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["userId"] == ana_id.as_str())
+        .unwrap()
+        .clone();
+    assert_eq!(ana_usage["spent"], 5.0);
+    assert_eq!(ana_usage["monthlyLimit"], 20.0);
+    assert_eq!(ana_usage["overridden"], true);
+    assert_eq!(
+        app.generate(&ana, &project, billing.clone()).await.status,
+        StatusCode::ACCEPTED
+    );
+
+    // Failed jobs do not count against the budget.
+    sqlx::query("UPDATE generation_jobs SET status = 'failed'")
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+    let members = app
+        .get(&format!("{key_path}/members"), &teacher)
+        .await
+        .json();
+    assert!(members
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|m| m["spent"] == 0.0));
+
+    // The class-wide cap applies to everyone together.
+    app.put_json(&key_path, &teacher, json!({"monthlyLimit": 3}))
+        .await;
+    assert_eq!(
+        app.generate(&ana, &project, billing.clone()).await.status,
+        StatusCode::PAYMENT_REQUIRED
+    );
+
+    // Someone outside the class cannot pay with its key.
+    let other_project = app.project(&outsider, "Hors classe").await;
+    assert_eq!(
+        app.generate(&outsider, &other_project, billing)
+            .await
+            .status,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        app.get(&format!("{key_path}/members"), &outsider)
+            .await
+            .status,
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[sqlx::test]
+async fn organization_keys_are_managed_by_admins(db: PgPool) {
+    let fake = FakeProvider::new();
+    let app = spawn_app(db, Some(fake), |_| {}).await;
+    let owner = app.signup("ok-owner@example.com").await;
+    let student = app.signup("ok-student@example.com").await;
+    let org = id(&app
+        .post(
+            "/api/v1/organizations",
+            &owner,
+            json!({"name": "École des Arts"}),
+        )
+        .await
+        .json());
+    let student_email = "ok-student@example.com";
+    let added = app
+        .post(
+            &format!("/api/v1/organizations/{org}/members"),
+            &owner,
+            json!({"email": student_email, "role": "student"}),
+        )
+        .await;
+    assert_eq!(added.status, StatusCode::CREATED, "{:?}", added.json());
+
+    let key_path = format!("/api/v1/billing/keys/organization/{org}");
+    assert_eq!(
+        app.put_json(&key_path, &student, json!({"apiKey": "kie-org"}))
+            .await
+            .status,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        app.put_json(&key_path, &owner, json!({"apiKey": "kie-org-key"}))
+            .await
+            .status,
+        StatusCode::OK
+    );
+    let sources = app.get("/api/v1/billing/sources", &student).await.json();
+    assert_eq!(sources[0]["scope"], "organization");
+    assert_eq!(sources[0]["name"], "École des Arts");
+    assert!(sources[0]["remaining"].is_null(), "no cap set");
+
+    // Without a choice, the first source pays.
+    let project = app.project(&student, "Org").await;
+    let job = app
+        .post(
+            "/api/v1/generations",
+            &student,
+            json!({"model": "gpt-4o-image", "prompt": "un phare", "projectId": project}),
+        )
+        .await;
+    assert_eq!(job.status, StatusCode::ACCEPTED, "{:?}", job.json());
+    assert_eq!(job.json()["billingScope"], "organization");
+    assert_eq!(job.json()["creditsEstimated"], 6.0);
 }

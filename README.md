@@ -239,8 +239,9 @@ L’API (`apps/api`) est documentée route par route dans [apps/api/README.md](a
 
 - **Comptes** : inscription, connexion, sessions par cookie `httpOnly`, protection CSRF, déconnexion (session ou toutes), changement et réinitialisation du mot de passe, limitation de débit par IP.
 - **Projets et médias** : projets par utilisateur, import d’images et de vidéos, stockage local ou compatible S3.
-- **Génération IA** : catalogue de modèles, création de jobs via l’adaptateur KIE, suivi en tâche de fond et copie des résultats dans les médias du projet. Sans `KIE_API_KEY`, la génération répond `503` (rien n’est simulé).
+- **Génération IA** : catalogue de modèles, création de jobs via l’adaptateur KIE, suivi en tâche de fond et copie des résultats dans les médias du projet. Sans clé KIE (personnelle, de classe ou d’établissement), la génération répond `503` (rien n’est simulé).
 - **Workflows GraphLabs** et **documents Layer** : enregistrés par projet.
+- **Clés API KIE par personne, classe ou établissement** : chacun génère avec ses propres crédits ; les intervenant·es et administrateurs fixent des budgets mensuels par classe et par élève (« Mon espace › Clés API et budgets »).
 - **GraphLabs** : assistant de prompt et score des Battle Prompts par un modèle de langage (Claude, `ANTHROPIC_API_KEY`), galeries de classe privées par défaut.
 - **Espaces éducatifs** : organisations, classes avec code d’accès, devoirs, rendus et corrections ; un enseignant lit (sans modifier) les projets rendus dans sa classe.
 - **Liste d’attente** publique pour les appels à l’action de la landing.
@@ -350,7 +351,7 @@ Ces sauvegardes restent sur le même serveur : il faut encore les copier ailleur
 - Vérifier l’adaptateur KIE avec une vraie clé : il a été écrit d’après la documentation publique et jamais testé contre le service réel (le format attendu par Flux Kontext est ambigu dans la doc).
 - Aligner la landing sur les modèles réellement proposés : elle cite Nano Banana 2, Kling 3.0, Seedream ou Seedance, que l’API ne propose pas.
 - Image de référence en entrée des générateurs : montrée sur la landing, pas encore prise en charge par l’API.
-- Suivi des crédits et de la consommation par utilisateur, quotas.
+- Historique détaillé de la consommation (aujourd’hui : dépense du mois par clé et par membre) et alertes quand un budget approche de sa limite.
 
 **Studios**
 

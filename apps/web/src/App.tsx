@@ -21,6 +21,7 @@ export function App() {
         <Routes>
           <Route path="/" element={<LandingPage />} />
           <Route path="/espace" element={<Suspense fallback={<p role="status">Chargement de votre espace…</p>}><HubPage /></Suspense>} />
+          <Route path="/espace/parametres" element={<Suspense fallback={<p role="status">Chargement de vos paramètres…</p>}><HubPage view="settings" /></Suspense>} />
           <Route path="/admin" element={<AdminPage />} />
           <Route path="/reset-password" element={<ResetPasswordPage />} />
           <Route path="/app" element={<WorkspacePage initialView="atelier" />} />

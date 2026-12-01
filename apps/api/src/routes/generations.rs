@@ -11,7 +11,10 @@ use crate::{
     auth::AuthUser,
     error::{AppError, AppResult},
     extract::{Json, Path},
-    modules::{catalog, generations, media, projects, validation},
+    modules::{
+        billing::{self, Scope, ScopeKind},
+        catalog, generations, media, projects, validation,
+    },
     state::AppState,
 };
 
@@ -23,6 +26,16 @@ pub struct CreateBody {
     prompt: String,
     project_id: Uuid,
     options: Option<Map<String, Value>>,
+    /// Payment source from `GET /billing/sources`; defaults to the first one
+    /// (own key, then classes, then organizations).
+    billing: Option<BillingChoice>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BillingChoice {
+    scope: ScopeKind,
+    scope_id: Option<Uuid>,
 }
 
 #[derive(Serialize)]
@@ -53,15 +66,70 @@ pub async fn create(
     let options = catalog::resolve_options(model, body.options.as_ref())?;
     projects::ensure_owned(&state.db, auth.id, body.project_id).await?;
 
-    let Some(provider) = state.ai.name().filter(|_| state.ai.supports(model.id)) else {
+    if !state.ai.supports(model.id) {
         return Err(AppError::ServiceUnavailable(
-            "AI generation is not available: no provider is configured for this model".into(),
+            "AI generation is not available for this model".into(),
         ));
-    };
+    }
+    let provider = state.ai.name();
+    let secrets = state.secrets.as_ref().ok_or_else(|| {
+        AppError::ServiceUnavailable(
+            "AI generation is not available: SECRETS_KEY is not configured on the server".into(),
+        )
+    })?;
 
+    // Payment source: the requested one if the caller may use it, else the
+    // first available. No key at all means no generation (nothing is paid
+    // by the server).
+    let scope = match body.billing {
+        Some(choice) => {
+            let scope = Scope {
+                kind: choice.scope,
+                id: match choice.scope {
+                    ScopeKind::User => auth.id,
+                    _ => choice.scope_id.ok_or_else(|| {
+                        AppError::Validation("billing.scopeId is required".into())
+                    })?,
+                },
+            };
+            if !billing::may_use(&state.db, scope, auth.id).await? {
+                return Err(AppError::Forbidden(
+                    "vous ne pouvez pas utiliser cette source de paiement".into(),
+                ));
+            }
+            scope
+        }
+        None => {
+            let first = billing::sources(&state.db, auth.id)
+                .await?
+                .into_iter()
+                .next();
+            let Some(source) = first else {
+                return Err(AppError::ServiceUnavailable(
+                    "aucune clé API KIE : ajoutez la vôtre dans les paramètres, ou demandez-en une à votre classe ou établissement".into(),
+                ));
+            };
+            Scope {
+                kind: match source.scope {
+                    "user" => ScopeKind::User,
+                    "class" => ScopeKind::Class,
+                    _ => ScopeKind::Organization,
+                },
+                id: source.scope_id,
+            }
+        }
+    };
+    let estimate = catalog::estimated_credits(model.id, &options);
+
+    // Budget check and job insert in one transaction (the key row is locked).
+    let mut tx = state.db.begin().await?;
+    let key = billing::lock_and_check(&mut tx, scope, auth.id, estimate).await?;
     let job_id = generations::insert(
-        &state.db,
+        &mut *tx,
         generations::NewJob {
+            billing: scope,
+            key_id: key.id,
+            credits_estimated: estimate,
             owner: auth.id,
             project_id: body.project_id,
             kind: model.kind,
@@ -72,13 +140,15 @@ pub async fn create(
         },
     )
     .await?;
+    tx.commit().await?;
+    let api_key = secrets.open(&key.ciphertext, &key.nonce)?;
 
     let request = GenerationRequest {
         model: model.id.to_owned(),
         prompt,
         options,
     };
-    match state.ai.submit(&request).await {
+    match state.ai.submit(&api_key, &request).await {
         Ok(task_id) => {
             generations::mark_submitted(
                 &state.db,

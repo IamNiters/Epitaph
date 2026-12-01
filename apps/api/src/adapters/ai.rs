@@ -14,8 +14,14 @@ pub struct GenerationRequest {
 
 pub enum TaskState {
     Pending,
-    Succeeded { urls: Vec<String> },
-    Failed { reason: String },
+    /// `credits`: what the provider actually charged, when it reports it.
+    Succeeded {
+        urls: Vec<String>,
+        credits: Option<f64>,
+    },
+    Failed {
+        reason: String,
+    },
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -25,6 +31,9 @@ pub enum ProviderError {
     Rejected(String),
     #[error("the AI provider account has insufficient credits")]
     InsufficientCredits,
+    /// The API key was refused by the provider.
+    #[error("the provider API key is invalid")]
+    InvalidKey,
     #[error("the AI provider is rate limiting requests")]
     RateLimited,
     /// The task id is unknown to the provider.
@@ -42,7 +51,11 @@ impl From<ProviderError> for AppError {
             }
             ProviderError::InsufficientCredits => AppError::Provider {
                 code: "provider_insufficient_credits",
-                message: e.to_string(),
+                message: "le compte KIE n'a plus assez de crédits".into(),
+            },
+            ProviderError::InvalidKey => AppError::Provider {
+                code: "provider_invalid_key",
+                message: "la clé API KIE est refusée par KIE (vérifiez-la ou remplacez-la)".into(),
             },
             ProviderError::RateLimited => AppError::RateLimited {
                 retry_after_secs: 10,
@@ -55,44 +68,25 @@ impl From<ProviderError> for AppError {
     }
 }
 
-/// Server-side boundary to AI providers. Provider keys stay on the server;
-/// the frontend only talks to `/api/v1/generations`.
+/// Server-side boundary to AI providers. API keys belong to users, classes
+/// or organizations (see `modules::billing`) and are passed per call; they
+/// never reach the frontend.
 #[async_trait]
 pub trait GenerationProvider: Send + Sync {
-    /// Identifier exposed in the catalog, or `None` when nothing is configured.
-    fn name(&self) -> Option<&'static str>;
+    /// Identifier stored on jobs and keys (e.g. "kie").
+    fn name(&self) -> &'static str;
 
     fn supports(&self, model_id: &str) -> bool;
 
     /// Starts a task and returns the provider's task id.
-    async fn submit(&self, request: &GenerationRequest) -> Result<String, ProviderError>;
+    async fn submit(
+        &self,
+        api_key: &str,
+        request: &GenerationRequest,
+    ) -> Result<String, ProviderError>;
 
-    async fn status(&self, task_id: &str) -> Result<TaskState, ProviderError>;
-}
+    async fn status(&self, api_key: &str, task_id: &str) -> Result<TaskState, ProviderError>;
 
-/// Default adapter when no provider is configured: generation is reported
-/// as unavailable instead of simulated.
-pub struct NoProvider;
-
-#[async_trait]
-impl GenerationProvider for NoProvider {
-    fn name(&self) -> Option<&'static str> {
-        None
-    }
-
-    fn supports(&self, _model_id: &str) -> bool {
-        false
-    }
-
-    async fn submit(&self, _request: &GenerationRequest) -> Result<String, ProviderError> {
-        Err(ProviderError::Unavailable(
-            "no AI provider is configured".into(),
-        ))
-    }
-
-    async fn status(&self, _task_id: &str) -> Result<TaskState, ProviderError> {
-        Err(ProviderError::Unavailable(
-            "no AI provider is configured".into(),
-        ))
-    }
+    /// Remaining credits on the account; also validates the key.
+    async fn balance(&self, api_key: &str) -> Result<f64, ProviderError>;
 }

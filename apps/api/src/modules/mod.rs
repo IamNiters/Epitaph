@@ -1,5 +1,6 @@
 pub mod assistant;
 pub mod battles;
+pub mod billing;
 pub mod catalog;
 pub mod chat;
 pub mod documents;

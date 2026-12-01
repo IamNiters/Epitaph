@@ -25,7 +25,6 @@ pub enum StorageConfig {
 
 #[derive(Clone, Debug)]
 pub struct KieConfig {
-    pub api_key: String,
     pub base_url: String,
 }
 
@@ -50,7 +49,10 @@ pub struct Config {
     pub cors_allowed_origins: Vec<String>,
     pub storage: StorageConfig,
     pub max_upload_bytes: usize,
-    pub kie: Option<KieConfig>,
+    pub kie: KieConfig,
+    /// Base64 AES-256 key encrypting stored provider keys (`SECRETS_KEY`).
+    /// Without it, keys cannot be saved and generation is unavailable.
+    pub secrets_key: Option<String>,
     pub llm: Option<LlmConfig>,
     /// Requests per minute per IP on language-model endpoints.
     pub llm_rate_limit_per_minute: u32,
@@ -123,13 +125,19 @@ impl Config {
             Some(other) => bail!("STORAGE_BACKEND must be 'local' or 's3', got '{other}'"),
         };
 
-        let kie = var("KIE_API_KEY").map(|api_key| KieConfig {
-            api_key,
+        // Generation is paid with keys set by users, classes or organizations
+        // (modules::billing); there is no server-wide KIE key any more.
+        if var("KIE_API_KEY").is_some() {
+            tracing::warn!(
+                "KIE_API_KEY is ignored: each user, class or organization sets its own key"
+            );
+        }
+        let kie = KieConfig {
             base_url: var("KIE_API_BASE_URL")
                 .unwrap_or_else(|| "https://api.kie.ai".into())
                 .trim_end_matches('/')
                 .to_owned(),
-        });
+        };
 
         let llm = var("ANTHROPIC_API_KEY").map(|api_key| LlmConfig {
             api_key,
@@ -156,6 +164,7 @@ impl Config {
             storage,
             max_upload_bytes: max_upload_mb * 1024 * 1024,
             kie,
+            secrets_key: var("SECRETS_KEY"),
             llm,
             llm_rate_limit_per_minute: parse_or("LLM_RATE_LIMIT_PER_MINUTE", 20)?,
             generation_poll_interval: Duration::from_secs(parse_or("GENERATION_POLL_SECONDS", 5)?),
@@ -183,7 +192,11 @@ impl Config {
             cors_allowed_origins: vec!["http://127.0.0.1:5173".into()],
             storage: StorageConfig::Local { dir: storage_dir },
             max_upload_bytes: 5 * 1024 * 1024,
-            kie: None,
+            kie: KieConfig {
+                base_url: "http://127.0.0.1:9".into(),
+            },
+            // Fixed test key (32 zero bytes, base64).
+            secrets_key: Some("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=".into()),
             llm: None,
             llm_rate_limit_per_minute: 1000,
             generation_poll_interval: Duration::from_millis(50),

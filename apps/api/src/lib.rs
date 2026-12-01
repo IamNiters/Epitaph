@@ -6,6 +6,7 @@ pub mod extract;
 pub mod modules;
 pub mod rate_limit;
 pub mod routes;
+pub mod secrets;
 pub mod state;
 pub mod worker;
 
@@ -16,7 +17,7 @@ use sqlx::{postgres::PgPoolOptions, PgPool};
 
 use crate::{
     adapters::{
-        ai::{GenerationProvider, NoProvider},
+        ai::GenerationProvider,
         kie::KieProvider,
         llm::{AnthropicModel, LanguageModel},
         mailer::{LogMailer, Mailer},
@@ -24,6 +25,7 @@ use crate::{
     },
     config::{AppEnv, Config},
     rate_limit::RateLimiter,
+    secrets::SecretBox,
     state::AppState,
 };
 
@@ -52,15 +54,23 @@ pub async fn build_state(
 ) -> anyhow::Result<AppState> {
     let storage = Storage::from_config(&config.storage).await?;
 
-    let ai: Arc<dyn GenerationProvider> = match (ai, &config.kie) {
-        (Some(ai), _) => ai,
-        (None, Some(kie)) => {
-            tracing::info!("AI provider: KIE ({})", kie.base_url);
-            Arc::new(KieProvider::new(kie)?)
+    let ai: Arc<dyn GenerationProvider> = match ai {
+        Some(ai) => ai,
+        None => {
+            tracing::info!(
+                "AI provider: KIE ({}), keys set per user/class/organization",
+                config.kie.base_url
+            );
+            Arc::new(KieProvider::new(&config.kie)?)
         }
-        (None, None) => {
-            tracing::info!("AI provider: none configured (generation disabled)");
-            Arc::new(NoProvider)
+    };
+    let secrets = match &config.secrets_key {
+        Some(key) => Some(SecretBox::from_base64(key)?),
+        None => {
+            tracing::warn!(
+                "SECRETS_KEY not set: provider keys cannot be stored, generation is unavailable"
+            );
+            None
         }
     };
     let llm: Option<Arc<dyn LanguageModel>> = match &config.llm {
@@ -82,6 +92,7 @@ pub async fn build_state(
     Ok(AppState {
         auth_limiter: Arc::new(RateLimiter::per_minute(config.auth_rate_limit_per_minute)),
         llm,
+        secrets,
         llm_limiter: Arc::new(RateLimiter::per_minute(config.llm_rate_limit_per_minute)),
         http: reqwest::Client::builder()
             .timeout(Duration::from_secs(300))
