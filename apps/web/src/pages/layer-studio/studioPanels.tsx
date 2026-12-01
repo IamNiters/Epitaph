@@ -55,14 +55,18 @@ export function RulersOverlay({ editor: e, width, height, revision }: RulersOver
     const dpr = window.devicePixelRatio || 1
     const rw = Math.max(1, width - 20)
     const rh = Math.max(1, height - 20)
+    const hbw = Math.max(1, Math.round(rw * dpr))
+    const hbh = Math.max(1, Math.round(20 * dpr))
+    const vbw = Math.max(1, Math.round(20 * dpr))
+    const vbh = Math.max(1, Math.round(rh * dpr))
 
-    if (hCanvas.width !== Math.round(rw * dpr) || hCanvas.height !== Math.round(20 * dpr)) {
-      hCanvas.width = Math.round(rw * dpr)
-      hCanvas.height = Math.round(20 * dpr)
+    if (hCanvas.width !== hbw || hCanvas.height !== hbh) {
+      hCanvas.width = hbw
+      hCanvas.height = hbh
     }
-    if (vCanvas.width !== Math.round(20 * dpr) || vCanvas.height !== Math.round(rh * dpr)) {
-      vCanvas.width = Math.round(20 * dpr)
-      vCanvas.height = Math.round(rh * dpr)
+    if (vCanvas.width !== vbw || vCanvas.height !== vbh) {
+      vCanvas.width = vbw
+      vCanvas.height = vbh
     }
 
     const styles = getComputedStyle(hCanvas)
@@ -75,7 +79,7 @@ export function RulersOverlay({ editor: e, width, height, revision }: RulersOver
 
     // Horizontal ruler (starts at screen x = 20)
     const hc = ctx2d(hCanvas)
-    hc.setTransform(dpr, 0, 0, dpr, 0, 0)
+    hc.setTransform(hbw / rw, 0, 0, hbh / 20, 0, 0)
     hc.clearRect(0, 0, rw, 20)
     hc.strokeStyle = tickColor
     hc.fillStyle = textColor
@@ -113,7 +117,7 @@ export function RulersOverlay({ editor: e, width, height, revision }: RulersOver
 
     // Vertical ruler (starts at screen y = 20)
     const vc = ctx2d(vCanvas)
-    vc.setTransform(dpr, 0, 0, dpr, 0, 0)
+    vc.setTransform(vbw / 20, 0, 0, vbh / rh, 0, 0)
     vc.clearRect(0, 0, 20, rh)
     vc.strokeStyle = tickColor
     vc.fillStyle = textColor

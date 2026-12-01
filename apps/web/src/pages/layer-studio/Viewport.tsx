@@ -77,12 +77,15 @@ export function Viewport({
     const dpr = window.devicePixelRatio || 1
     const w = wrap.clientWidth
     const h = wrap.clientHeight
-    if (canvas.width !== w * dpr || canvas.height !== h * dpr) {
-      canvas.width = w * dpr
-      canvas.height = h * dpr
+    if (w < 1 || h < 1) return
+    const bw = Math.max(1, Math.round(w * dpr))
+    const bh = Math.max(1, Math.round(h * dpr))
+    if (canvas.width !== bw || canvas.height !== bh) {
+      canvas.width = bw
+      canvas.height = bh
     }
     const c = ctx2d(canvas)
-    c.setTransform(dpr, 0, 0, dpr, 0, 0)
+    c.setTransform(bw / w, 0, 0, bh / h, 0, 0)
     c.clearRect(0, 0, w, h)
     const { zoom, x: vx, y: vy } = e.view
     const S = (x: number, y: number): [number, number] => [x * zoom + vx, y * zoom + vy]
