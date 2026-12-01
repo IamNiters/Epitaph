@@ -21,7 +21,7 @@ export const PORT_LABELS: Record<PortType, string> = {
 
 export const ACCENT = '#C8B5F5'
 
-export type NodeType = 'prompt' | 'generate' | 'output'
+export type NodeType = 'prompt' | 'image' | 'generate' | 'output'
 
 export interface Point {
   x: number
@@ -30,6 +30,12 @@ export interface Point {
 
 export interface PromptData {
   text: string
+}
+
+/** An image of the user's media library, used as input of generators. */
+export interface ImageData {
+  mediaId?: string
+  name?: string
 }
 
 export interface OutputRef {
@@ -51,6 +57,7 @@ export type OutputData = Record<string, never>
 
 export type GraphNode =
   | { id: string; type: 'prompt'; label: string; position: Point; data: PromptData }
+  | { id: string; type: 'image'; label: string; position: Point; data: ImageData }
   | { id: string; type: 'generate'; label: string; position: Point; data: GenerateData }
   | { id: string; type: 'output'; label: string; position: Point; data: OutputData }
 
@@ -92,11 +99,22 @@ export const PORT_GAP = 30
 export function inputPorts(node: GraphNode, catalog: CatalogModel[]): Port[] {
   switch (node.type) {
     case 'prompt':
+    case 'image':
       return []
     case 'generate': {
       const model = catalog.find((m) => m.id === node.data.model)
       const needsPrompt = model ? model.promptRequired : node.data.kind !== 'upscale'
-      return needsPrompt ? [{ id: 'prompt', type: 'prompt', accepts: ['prompt'], label: 'Prompt' }] : []
+      const ports: Port[] = needsPrompt ? [{ id: 'prompt', type: 'prompt', accepts: ['prompt'], label: 'Prompt' }] : []
+      const images = model?.imageInputs ?? { min: node.data.kind === 'upscale' ? 1 : 0, max: 1 }
+      if (images.max > 0) {
+        ports.push({
+          id: 'images',
+          type: 'image',
+          accepts: ['image'],
+          label: images.min > 0 ? 'Image' : images.max > 1 ? `Images (option, ${images.max} max)` : 'Image (option)',
+        })
+      }
+      return ports
     }
     case 'output':
       return [{ id: 'media', type: 'image', accepts: ['image', 'video'], label: 'Médias' }]
@@ -107,6 +125,8 @@ export function outputPorts(node: GraphNode): Port[] {
   switch (node.type) {
     case 'prompt':
       return [{ id: 'prompt', type: 'prompt', accepts: ['prompt'], label: 'Prompt' }]
+    case 'image':
+      return [{ id: 'image', type: 'image', accepts: ['image'], label: 'Image' }]
     case 'generate': {
       const type: PortType = node.data.kind === 'video' ? 'video' : 'image'
       return [{ id: type, type, accepts: [type], label: PORT_LABELS[type] }]
@@ -143,6 +163,7 @@ const NODE_TITLES: Record<string, string> = {
   image: 'IMAGE GEN',
   video: 'VIDEO GEN',
   upscale: 'UPSCALE',
+  media: 'IMAGE',
   output: 'SORTIES',
 }
 
@@ -238,10 +259,29 @@ export function canConnect(
   return Boolean(out && inp && inp.accepts.includes(out.type))
 }
 
-/** Adds an edge; single-input ports (everything but SORTIES) replace their previous wire. */
-export function connect(graph: Graph, edge: Omit<GraphEdge, 'id'>): Graph {
+/** Media ids wired into a generator's image input: image nodes, and the
+ *  first image produced by upstream generators (e.g. IMAGE GEN → UPSCALE). */
+export function imagesFor(graph: Graph, nodeId: string): string[] {
+  return graph.edges
+    .filter((e) => e.target === nodeId && e.targetHandle === 'images')
+    .flatMap((e) => {
+      const source = graph.nodes.find((n) => n.id === e.source)
+      if (source?.type === 'image') return source.data.mediaId ? [source.data.mediaId] : []
+      if (source?.type === 'generate') {
+        const first = source.data.outputs?.find((o) => o.kind === 'image')
+        return first ? [first.id] : []
+      }
+      return []
+    })
+}
+
+/** Adds an edge; single-input ports replace their previous wire. SORTIES and
+ *  multi-image inputs (`maxImages` > 1) collect several wires. */
+export function connect(graph: Graph, edge: Omit<GraphEdge, 'id'>, maxImages = 1): Graph {
   const target = graph.nodes.find((n) => n.id === edge.target)
-  const multi = target?.type === 'output'
+  const sameInput = graph.edges.filter((e) => e.target === edge.target && e.targetHandle === edge.targetHandle)
+  const multi =
+    target?.type === 'output' || (edge.targetHandle === 'images' && maxImages > 1 && sameInput.length < maxImages)
   const duplicate = graph.edges.some(
     (e) =>
       e.source === edge.source &&

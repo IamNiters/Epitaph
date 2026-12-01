@@ -239,6 +239,7 @@ Les générations sont payées avec une clé KIE : celle de l’utilisateur, de 
 
 - **Budgets** en crédits KIE par mois calendaire (UTC) : un plafond global pour la clé et, pour une classe ou un établissement, un plafond par membre (valeur par défaut + exceptions). Une génération est refusée en `402 budget_exceeded` si elle dépasserait l’un d’eux.
 - **Coût** : estimé avant l’envoi d’après la grille KIE (`creditsEstimate` dans le catalogue), puis remplacé par le coût réel renvoyé par KIE (`creditsConsumed`). Les générations échouées ne comptent pas.
+- **Images d’entrée** : `POST /generations` accepte `inputMediaIds` (ids de vos images). Le catalogue indique pour chaque modèle combien il en prend (`imageInputs: { min, max }` : Flux 0–1, GPT-4o 0–5, Veo 0–2 pour la première et la dernière image, agrandissement exactement 1). Le fournisseur les reçoit sous forme de liens signés et temporaires (6 h), `GET /public/media/{id}?exp=…&sig=…`, valables sans session pour cette seule image.
 - **Génération** : `POST /generations` accepte `billing: { scope: "user" | "class" | "organization", scopeId? }` ; sans ce champ, la première source disponible paie. Sans aucune clé : `503`.
 
 ### Liste d'attente (publique)

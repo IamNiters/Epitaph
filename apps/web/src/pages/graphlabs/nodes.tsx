@@ -1,11 +1,12 @@
-import type { PointerEvent as ReactPointerEvent } from 'react'
-import { AlertCircle, Film, Image as ImageIcon, Inbox, Loader2, Play, Settings, Type, Wand2, X } from 'lucide-react'
-import { mediaUrl, type CatalogModel } from '../../api/studio'
+import { useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
+import { AlertCircle, Film, Image as ImageIcon, ImagePlus, Inbox, Loader2, Play, Settings, Type, Upload, Wand2, X } from 'lucide-react'
+import { mediaUrl, type CatalogModel, type Media } from '../../api/studio'
 import {
   NODE_WIDTH,
   PORT_COLORS,
   PORT_GAP,
   PORT_TOP,
+  imagesFor,
   inputPorts,
   outputPorts,
   promptFor,
@@ -37,10 +38,14 @@ interface NodeCardProps {
   onOpenSettings?: () => void
   /** Shown instead of the run button when generation is not possible (e.g. demo). */
   blockedReason?: string
+  /** The user's media, to pick an image for IMAGE nodes (absent in the demo). */
+  media?: Media[]
+  /** Uploads a file to the current project and returns the new media. */
+  onUploadImage?: (file: File) => Promise<Media | null>
   onDelete: () => void
 }
 
-const KIND_ICON = { prompt: Type, image: ImageIcon, video: Film, upscale: Wand2, output: Inbox }
+const KIND_ICON = { prompt: Type, media: ImagePlus, image: ImageIcon, video: Film, upscale: Wand2, output: Inbox }
 
 const fieldClass =
   'w-full rounded-xl border border-stone-200/80 dark:border-white/10 bg-stone-50/90 dark:bg-white/[0.04] px-2.5 py-2 text-xs text-stone-800 dark:text-stone-100 outline-none focus:border-[#C8B5F5]'
@@ -53,11 +58,13 @@ export function NodeCard(props: NodeCardProps) {
     props
   const inputs = inputPorts(node, catalog)
   const outputs = outputPorts(node)
-  const iconKey = node.type === 'generate' ? node.data.kind : node.type
+  const iconKey = node.type === 'generate' ? node.data.kind : node.type === 'image' ? 'media' : node.type
   const Icon = KIND_ICON[iconKey]
   const accent =
     node.type === 'prompt'
       ? PORT_COLORS.prompt
+      : node.type === 'image'
+        ? PORT_COLORS.image
       : node.type === 'generate'
         ? PORT_COLORS[node.data.kind === 'video' ? 'video' : 'image']
         : '#F5D99A'
@@ -111,6 +118,7 @@ export function NodeCard(props: NodeCardProps) {
 
         <div className="p-3.5">
           {node.type === 'prompt' && <PromptBody {...props} node={node} />}
+          {node.type === 'image' && <ImageBody {...props} node={node} />}
           {node.type === 'generate' && <GenerateBody {...props} node={node} graph={graph} />}
           {node.type === 'output' && <OutputBody node={node} graph={graph} />}
         </div>
@@ -189,6 +197,101 @@ function PortHandle({
   )
 }
 
+function ImageBody({ node, media, onUploadImage, onChange }: NodeCardProps & { node: Extract<GraphNode, { type: 'image' }> }) {
+  const [picking, setPicking] = useState(false)
+  const [uploading, setUploading] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const fileRef = useRef<HTMLInputElement>(null)
+  const images = (media ?? []).filter((m) => m.kind === 'image')
+  const choose = (m: Media) => {
+    onChange({ ...node, data: { mediaId: m.id, name: m.originalFilename } })
+    setPicking(false)
+  }
+
+  if (!media || !onUploadImage) {
+    return (
+      <div className="h-28 rounded-xl border border-dashed border-stone-300/80 dark:border-white/15 flex items-center justify-center text-center px-4 text-[11px] text-stone-400">
+        Connectez-vous pour utiliser vos images (galerie ou import).
+      </div>
+    )
+  }
+
+  return (
+    <div className="flex flex-col gap-2" onPointerDown={stop}>
+      {node.data.mediaId ? (
+        <img
+          src={mediaUrl(node.data.mediaId)}
+          alt={node.data.name ?? 'Image d’entrée'}
+          className="w-full aspect-video object-cover rounded-xl border border-stone-200/70 dark:border-white/10 bg-stone-100"
+        />
+      ) : (
+        <div className="h-24 rounded-xl border border-dashed border-stone-300/80 dark:border-white/15 flex items-center justify-center text-center px-4 text-[11px] text-stone-400">
+          Choisissez une image de votre galerie ou importez-en une.
+        </div>
+      )}
+      {node.data.name && <p className="text-[10px] text-stone-500 truncate">{node.data.name}</p>}
+      <div className="flex gap-1.5">
+        <button
+          type="button"
+          onClick={() => setPicking((p) => !p)}
+          className="flex-1 inline-flex items-center justify-center gap-1 rounded-lg border border-stone-200 dark:border-white/10 px-2 py-1.5 text-[11px] font-medium hover:bg-stone-50 dark:hover:bg-white/5"
+        >
+          <ImageIcon size={12} /> Galerie
+        </button>
+        <button
+          type="button"
+          disabled={uploading}
+          onClick={() => fileRef.current?.click()}
+          className="flex-1 inline-flex items-center justify-center gap-1 rounded-lg border border-stone-200 dark:border-white/10 px-2 py-1.5 text-[11px] font-medium hover:bg-stone-50 dark:hover:bg-white/5 disabled:opacity-50"
+        >
+          {uploading ? <Loader2 size={12} className="animate-spin" /> : <Upload size={12} />} Importer
+        </button>
+        <input
+          ref={fileRef}
+          type="file"
+          accept="image/png,image/jpeg,image/webp"
+          className="hidden"
+          onChange={async (e) => {
+            const file = e.target.files?.[0]
+            e.target.value = ''
+            if (!file) return
+            setUploading(true)
+            setError(null)
+            try {
+              const created = await onUploadImage(file)
+              if (created) choose(created)
+            } catch (err) {
+              setError(err instanceof Error ? err.message : 'Import impossible.')
+            } finally {
+              setUploading(false)
+            }
+          }}
+        />
+      </div>
+      {error && <p className="text-[10px] text-red-600">{error}</p>}
+      {picking && (
+        <div className="max-h-40 overflow-y-auto grid grid-cols-3 gap-1.5 rounded-xl border border-stone-200 dark:border-white/10 p-1.5" onWheel={stop}>
+          {images.length === 0 ? (
+            <p className="col-span-3 text-[10px] text-stone-400 text-center py-3">Aucune image dans votre galerie.</p>
+          ) : (
+            images.map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                onClick={() => choose(m)}
+                title={m.originalFilename}
+                className={`rounded-lg overflow-hidden border ${m.id === node.data.mediaId ? 'border-[#7456F1] ring-1 ring-[#7456F1]' : 'border-transparent'}`}
+              >
+                <img src={mediaUrl(m.id)} alt={m.originalFilename} loading="lazy" className="w-full aspect-square object-cover" />
+              </button>
+            ))
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
 function StatusDot({ data }: { data: GenerateData }) {
   const cls =
     data.status === 'running' || data.status === 'queued'
@@ -240,6 +343,8 @@ function GenerateBody({
       ? 'Ce modèle n’est pas disponible pour le moment.'
       : model.promptRequired && !prompt?.trim()
         ? 'Branchez un nœud TEXT rempli sur l’entrée Prompt.'
+        : imagesFor(graph, node.id).length < model.imageInputs.min
+          ? 'Branchez une image (nœud IMAGE ou résultat) sur l’entrée Image.'
         : model.options.some((o) => o.required && !node.data.options[o.name]?.trim())
           ? 'Renseignez les options obligatoires.'
           : null

@@ -78,24 +78,34 @@ pub fn task_body(request: &GenerationRequest) -> Option<Value> {
     let body = match request.model.as_str() {
         "flux-kontext-pro" | "flux-kontext-max" => json!({
             "model": "flux1-kontext",
-            "input": {
+            "input": with_image(json!({
                 "prompt": request.prompt,
                 "model": request.model,
                 "aspect_ratio": opt("aspectRatio"),
                 "output_format": opt("outputFormat"),
                 "enable_translation": true,
-            }
+            }), "input_image", request.image_urls.first().map(|u| json!(u)))
         }),
         "gpt-4o-image" => json!({
             "model": "4o-image-api",
-            "input": { "prompt": request.prompt, "size": opt("aspectRatio") }
+            "input": with_image(
+                json!({ "prompt": request.prompt, "size": opt("aspectRatio") }),
+                "files_url",
+                (!request.image_urls.is_empty()).then(|| json!(request.image_urls)),
+            )
         }),
         "veo3-fast" | "veo3-quality" => json!({
             "model": "veo-3-1",
             "input": {
                 "prompt": request.prompt,
                 "model": if request.model == "veo3-fast" { "veo3_fast" } else { "veo3" },
-                "generation_type": "TEXT_2_VIDEO",
+                // One image: animated from it; two: first and last frames.
+                "generation_type": if request.image_urls.is_empty() {
+                    "TEXT_2_VIDEO"
+                } else {
+                    "FIRST_AND_LAST_FRAMES_2_VIDEO"
+                },
+                "image_urls": request.image_urls,
                 "aspect_ratio": opt("aspectRatio"),
                 "resolution": opt("resolution"),
                 "duration": opt("duration").parse::<u32>().unwrap_or(8),
@@ -104,11 +114,21 @@ pub fn task_body(request: &GenerationRequest) -> Option<Value> {
         }),
         "image-upscale" => json!({
             "model": "kie/image-upscale",
-            "input": { "image_url": opt("imageUrl"), "upscale_factor": opt("upscaleFactor") }
+            "input": {
+                "image_url": request.image_urls.first().cloned().unwrap_or_default(),
+                "upscale_factor": opt("upscaleFactor"),
+            }
         }),
         _ => return None,
     };
     Some(body)
+}
+
+fn with_image(mut input: Value, key: &str, value: Option<Value>) -> Value {
+    if let (Some(v), Some(obj)) = (value, input.as_object_mut()) {
+        obj.insert(key.to_owned(), v);
+    }
+    input
 }
 
 /// Extracts result URLs from a `recordInfo` payload. `resultJson` is a JSON
@@ -171,6 +191,7 @@ impl GenerationProvider for KieProvider {
             model: model_id.to_owned(),
             prompt: String::new(),
             options: Default::default(),
+            image_urls: vec![],
         })
         .is_some()
     }
@@ -232,19 +253,39 @@ mod tests {
             let req = GenerationRequest {
                 model: model.id.into(),
                 prompt: "p".into(),
-                options: crate::modules::catalog::resolve_options(
-                    model,
-                    Some(
-                        json!({"imageUrl": "https://x.io/a.png"})
-                            .as_object()
-                            .filter(|_| model.id == "image-upscale")
-                            .unwrap_or(&Default::default()),
-                    ),
-                )
-                .unwrap(),
+                options: crate::modules::catalog::resolve_options(model, None).unwrap(),
+                image_urls: vec![],
             };
             assert!(task_body(&req).is_some(), "{} has no KIE mapping", model.id);
         }
+    }
+
+    #[test]
+    fn passes_input_images_with_each_model_field_name() {
+        let req = |model: &str, urls: &[&str]| GenerationRequest {
+            model: model.into(),
+            prompt: "p".into(),
+            options: Default::default(),
+            image_urls: urls.iter().map(|u| u.to_string()).collect(),
+        };
+        let flux = task_body(&req("flux-kontext-pro", &["https://a/1.png"])).unwrap();
+        assert_eq!(flux["input"]["input_image"], "https://a/1.png");
+        let plain = task_body(&req("flux-kontext-pro", &[])).unwrap();
+        assert!(plain["input"].get("input_image").is_none());
+        let gpt = task_body(&req(
+            "gpt-4o-image",
+            &["https://a/1.png", "https://a/2.png"],
+        ))
+        .unwrap();
+        assert_eq!(gpt["input"]["files_url"][1], "https://a/2.png");
+        let veo = task_body(&req("veo3-fast", &["https://a/1.png"])).unwrap();
+        assert_eq!(
+            veo["input"]["generation_type"],
+            "FIRST_AND_LAST_FRAMES_2_VIDEO"
+        );
+        assert_eq!(veo["input"]["image_urls"][0], "https://a/1.png");
+        let up = task_body(&req("image-upscale", &["https://a/1.png"])).unwrap();
+        assert_eq!(up["input"]["image_url"], "https://a/1.png");
     }
 
     #[test]

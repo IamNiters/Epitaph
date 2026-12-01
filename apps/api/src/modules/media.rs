@@ -126,6 +126,16 @@ pub async fn list_for_job(db: &PgPool, job_id: Uuid) -> AppResult<Vec<Media>> {
     .await?)
 }
 
+/// Any media by id, without access check: only for routes that verified a
+/// signed link (`modules::media_links`).
+pub async fn find_by_id(db: &PgPool, id: Uuid) -> AppResult<Media> {
+    sqlx::query_as(&format!("SELECT {COLUMNS} FROM media m WHERE m.id = $1"))
+        .bind(id)
+        .fetch_optional(db)
+        .await?
+        .ok_or(AppError::NotFound)
+}
+
 /// Readable by: owner, reviewing teacher of a submitted project, a classmate
 /// when both the owner's gallery and the media item are public, or any class
 /// member viewing an entry in a class Battle Prompt.

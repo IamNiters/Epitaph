@@ -27,6 +27,14 @@ pub struct ModelSpec {
     pub description: &'static str,
     pub prompt_required: bool,
     pub options: &'static [OptionSpec],
+    /// How many input images (from the user's media) the model takes.
+    pub image_inputs: ImageInputs,
+}
+
+#[derive(Debug, Serialize, Clone, Copy)]
+pub struct ImageInputs {
+    pub min: usize,
+    pub max: usize,
 }
 
 const FLUX_OPTIONS: &[OptionSpec] = &[
@@ -70,24 +78,27 @@ pub const MODELS: &[ModelSpec] = &[
         id: "flux-kontext-pro",
         kind: "image",
         label: "Flux Kontext Pro",
-        description: "Fast, high-quality image generation.",
+        description: "Images rapides et soignées ; avec une image d’entrée, la retouche selon le prompt.",
         prompt_required: true,
+        image_inputs: ImageInputs { min: 0, max: 1 },
         options: FLUX_OPTIONS,
     },
     ModelSpec {
         id: "flux-kontext-max",
         kind: "image",
         label: "Flux Kontext Max",
-        description: "Highest-quality Flux Kontext tier for detailed scenes.",
+        description: "Flux Kontext le plus fin, pour les scènes détaillées ; accepte une image d’entrée.",
         prompt_required: true,
+        image_inputs: ImageInputs { min: 0, max: 1 },
         options: FLUX_OPTIONS,
     },
     ModelSpec {
         id: "gpt-4o-image",
         kind: "image",
         label: "GPT-4o Image",
-        description: "Strong prompt understanding and text rendering.",
+        description: "Très bonne compréhension du prompt et du texte dans l’image ; jusqu’à 5 images de référence.",
         prompt_required: true,
+        image_inputs: ImageInputs { min: 0, max: 5 },
         options: &[OptionSpec {
             name: "aspectRatio",
             values: Some(&["1:1", "3:2", "2:3"]),
@@ -99,38 +110,33 @@ pub const MODELS: &[ModelSpec] = &[
         id: "veo3-fast",
         kind: "video",
         label: "Veo 3 Fast",
-        description: "Text-to-video, faster and cheaper tier.",
+        description: "Vidéo depuis le texte, ou depuis 1 ou 2 images (première et dernière image) ; version rapide.",
         prompt_required: true,
+        image_inputs: ImageInputs { min: 0, max: 2 },
         options: VEO_OPTIONS,
     },
     ModelSpec {
         id: "veo3-quality",
         kind: "video",
         label: "Veo 3 Quality",
-        description: "Text-to-video, highest quality tier.",
+        description: "Vidéo depuis le texte, ou depuis 1 ou 2 images (première et dernière image) ; qualité maximale.",
         prompt_required: true,
+        image_inputs: ImageInputs { min: 0, max: 2 },
         options: VEO_OPTIONS,
     },
     ModelSpec {
         id: "image-upscale",
         kind: "upscale",
         label: "Image Upscale",
-        description: "Upscale an image from a public URL (max 20 MB).",
+        description: "Agrandit une de vos images (JPEG, PNG ou WebP, 10 Mo max).",
         prompt_required: false,
-        options: &[
-            OptionSpec {
-                name: "imageUrl",
-                values: None,
-                default: None,
-                required: true,
-            },
-            OptionSpec {
-                name: "upscaleFactor",
-                values: Some(&["2", "4", "8"]),
-                default: Some("2"),
-                required: false,
-            },
-        ],
+        image_inputs: ImageInputs { min: 1, max: 1 },
+        options: &[OptionSpec {
+            name: "upscaleFactor",
+            values: Some(&["2", "4", "8"]),
+            default: Some("2"),
+            required: false,
+        }],
     },
 ];
 
@@ -251,12 +257,10 @@ mod tests {
         assert!(resolve_options(flux, Some(&opts(json!({"seed": "1"})))).is_err());
 
         let up = find("image-upscale").unwrap();
-        assert!(resolve_options(up, None).is_err());
+        assert_eq!(resolve_options(up, None).unwrap()["upscaleFactor"], "2");
         assert!(
-            resolve_options(up, Some(&opts(json!({"imageUrl": "file:///etc/passwd"})))).is_err()
+            resolve_options(up, Some(&opts(json!({"imageUrl": "https://x.io/a.png"})))).is_err(),
+            "images come from input media, not free URLs"
         );
-        let r =
-            resolve_options(up, Some(&opts(json!({"imageUrl": "https://x.io/a.png"})))).unwrap();
-        assert_eq!(r["upscaleFactor"], "2");
     }
 }

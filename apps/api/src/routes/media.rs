@@ -12,7 +12,7 @@ use crate::{
     auth::AuthUser,
     error::{AppError, AppResult},
     extract::{Json, Path},
-    modules::{education, media, projects},
+    modules::{education, media, media_links, projects},
     state::AppState,
 };
 
@@ -159,6 +159,34 @@ pub async fn content(
     Path(id): Path<Uuid>,
 ) -> AppResult<Response> {
     let record = media::find_readable(&state.db, auth.id, id).await?;
+    stream_media(&state, &record).await
+}
+
+#[derive(Deserialize)]
+pub struct SignedQuery {
+    exp: i64,
+    sig: String,
+}
+
+/// `GET /api/v1/public/media/{id}?exp=&sig=` — no session: the signed,
+/// expiring link (made when submitting a generation) is the authorization.
+pub async fn public_content(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    axum::extract::Query(q): axum::extract::Query<SignedQuery>,
+) -> AppResult<Response> {
+    let valid = state
+        .secrets
+        .as_ref()
+        .is_some_and(|s| media_links::is_valid(s, id, q.exp, &q.sig));
+    if !valid {
+        return Err(AppError::NotFound);
+    }
+    let record = media::find_by_id(&state.db, id).await?;
+    stream_media(&state, &record).await
+}
+
+async fn stream_media(state: &AppState, record: &media::Media) -> AppResult<Response> {
     let stream = state.storage.get_stream(&record.storage_key).await?;
 
     let mut response = Body::from_stream(stream).into_response();

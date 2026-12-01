@@ -23,6 +23,7 @@ chrono = { version = "0.4", features = ["serde"] }
 dotenvy = "0.15"
 futures = "0.3"
 hex = "0.4"
+hmac = "0.12"
 object_store = { version = "0.12", features = ["aws"] }
 rand = "0.8"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream"] }

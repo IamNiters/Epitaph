@@ -10,6 +10,8 @@ pub struct GenerationRequest {
     pub model: String,
     pub prompt: String,
     pub options: BTreeMap<String, String>,
+    /// Temporary public URLs of the input images (see `modules::media_links`).
+    pub image_urls: Vec<String>,
 }
 
 pub enum TaskState {

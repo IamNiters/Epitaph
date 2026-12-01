@@ -92,6 +92,8 @@ export interface CatalogModel {
   available: boolean
   /** Expected KIE credits with default options. */
   creditsEstimate: number
+  /** Number of input images the model takes (0 / 0: none). */
+  imageInputs: { min: number; max: number }
 }
 
 export const fetchCatalog = () =>
@@ -127,6 +129,8 @@ export const startGeneration = (payload: {
   options?: Record<string, string>
   /** Payment source from GET /billing/sources; the API picks the first one if omitted. */
   billing?: { scope: 'user' | 'organization' | 'class'; scopeId?: string }
+  /** Ids of the caller's image media used as input (reference, frames, upscaling). */
+  inputMediaIds?: string[]
 }) =>
   apiRequest<GenerationJob>('/generations', {
     method: 'POST',

@@ -3,6 +3,7 @@ import {
   Film,
   Hand,
   Image as ImageIcon,
+  ImagePlus,
   Inbox,
   Maximize,
   Minus,
@@ -12,7 +13,7 @@ import {
   Type,
   Wand2,
 } from 'lucide-react'
-import type { CatalogModel } from '../../api/studio'
+import type { CatalogModel, Media } from '../../api/studio'
 import {
   NODE_WIDTH,
   PORT_COLORS,
@@ -45,6 +46,9 @@ interface GraphCanvasProps {
   onRun: (nodeId: string) => void
   /** Disables generation with this explanation (demo). */
   blockedReason?: string
+  /** The user's media and an upload handler, for IMAGE nodes. */
+  media?: Media[]
+  onUploadImage?: (file: File) => Promise<Media | null>
 }
 
 type Drag =
@@ -54,11 +58,19 @@ type Drag =
 
 const ADDABLE = [
   { key: 'prompt', label: 'Texte (prompt)', icon: Type },
+  { key: 'media', label: 'Image (galerie ou import)', icon: ImagePlus },
   { key: 'image', label: 'Génération d’image', icon: ImageIcon },
   { key: 'video', label: 'Génération vidéo', icon: Film },
   { key: 'upscale', label: 'Agrandissement', icon: Wand2 },
   { key: 'output', label: 'Sorties', icon: Inbox },
 ] as const
+
+/** How many images a generator's image input accepts. */
+function maxImagesOf(graph: Graph, catalog: CatalogModel[], nodeId: string): number {
+  const node = graph.nodes.find((n) => n.id === nodeId)
+  if (node?.type !== 'generate') return 1
+  return catalog.find((m) => m.id === node.data.model)?.imageInputs.max ?? 1
+}
 
 const MIN_ZOOM = 0.35
 const MAX_ZOOM = 1.8
@@ -71,6 +83,8 @@ export function GraphCanvas({
   onChange,
   onRun,
   blockedReason,
+  media,
+  onUploadImage,
 }: GraphCanvasProps) {
   const containerRef = useRef<HTMLDivElement>(null)
   const graphRef = useRef(graph)
@@ -134,12 +148,16 @@ export function GraphCanvas({
           const g = graphRef.current
           if (canConnect(g, catalog, source, dest)) {
             onChange(
-              connect(g, {
-                source: source.nodeId,
-                sourceHandle: source.handle,
-                target: dest.nodeId,
-                targetHandle: dest.handle,
-              }),
+              connect(
+                g,
+                {
+                  source: source.nodeId,
+                  sourceHandle: source.handle,
+                  target: dest.nodeId,
+                  targetHandle: dest.handle,
+                },
+                maxImagesOf(g, catalog, dest.nodeId),
+              ),
             )
           }
         }
@@ -258,6 +276,8 @@ export function GraphCanvas({
     let node: GraphNode
     if (key === 'prompt') {
       node = { id: uid('prompt'), type: 'prompt', label, position, data: { text: '' } }
+    } else if (key === 'media') {
+      node = { id: uid('img'), type: 'image', label, position, data: {} }
     } else if (key === 'output') {
       node = { id: uid('out'), type: 'output', label, position, data: {} }
     } else {
@@ -468,6 +488,8 @@ export function GraphCanvas({
             onRun={() => onRun(node.id)}
             onOpenSettings={onOpenSettings}
             blockedReason={blockedReason}
+            media={media}
+            onUploadImage={onUploadImage}
             onDelete={() => {
               onChange(removeNode(graph, node.id))
               setSelectedNode(null)

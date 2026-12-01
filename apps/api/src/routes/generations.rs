@@ -13,7 +13,7 @@ use crate::{
     extract::{Json, Path},
     modules::{
         billing::{self, Scope, ScopeKind},
-        catalog, generations, media, projects, validation,
+        catalog, generations, media, media_links, projects, validation,
     },
     state::AppState,
 };
@@ -26,6 +26,10 @@ pub struct CreateBody {
     prompt: String,
     project_id: Uuid,
     options: Option<Map<String, Value>>,
+    /// Input images: ids of the caller's image media (see the model's
+    /// `imageInputs` in the catalog). Sent to the provider as signed links.
+    #[serde(default)]
+    input_media_ids: Vec<Uuid>,
     /// Payment source from `GET /billing/sources`; defaults to the first one
     /// (own key, then classes, then organizations).
     billing: Option<BillingChoice>,
@@ -63,7 +67,35 @@ pub async fn create(
         usize::from(model.prompt_required),
         4000,
     )?;
-    let options = catalog::resolve_options(model, body.options.as_ref())?;
+    let mut options = catalog::resolve_options(model, body.options.as_ref())?;
+    let inputs = model.image_inputs;
+    if body.input_media_ids.len() < inputs.min || body.input_media_ids.len() > inputs.max {
+        return Err(AppError::Validation(if inputs.max == 0 {
+            format!("model '{}' takes no input image", model.id)
+        } else {
+            format!(
+                "model '{}' takes {} to {} input image(s)",
+                model.id, inputs.min, inputs.max
+            )
+        }));
+    }
+    for id in &body.input_media_ids {
+        let m = media::find_readable(&state.db, auth.id, *id).await?;
+        if m.kind != "image" {
+            return Err(AppError::Validation("input media must be images".into()));
+        }
+    }
+    if !body.input_media_ids.is_empty() {
+        // Kept on the job so the studio can show which images were used.
+        options.insert(
+            "inputMediaIds".into(),
+            body.input_media_ids
+                .iter()
+                .map(Uuid::to_string)
+                .collect::<Vec<_>>()
+                .join(","),
+        );
+    }
     projects::ensure_owned(&state.db, auth.id, body.project_id).await?;
 
     if !state.ai.supports(model.id) {
@@ -143,10 +175,19 @@ pub async fn create(
     tx.commit().await?;
     let api_key = secrets.open(&key.ciphertext, &key.nonce)?;
 
+    let image_urls = body
+        .input_media_ids
+        .iter()
+        .map(|id| media_links::signed_url(secrets, &state.config.public_app_url, *id))
+        .collect();
     let request = GenerationRequest {
         model: model.id.to_owned(),
         prompt,
-        options,
+        options: options
+            .into_iter()
+            .filter(|(k, _)| k != "inputMediaIds")
+            .collect(),
+        image_urls,
     };
     match state.ai.submit(&api_key, &request).await {
         Ok(task_id) => {

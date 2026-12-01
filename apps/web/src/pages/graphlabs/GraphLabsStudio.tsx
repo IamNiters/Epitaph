@@ -38,7 +38,7 @@ import { AuthModal } from '../../components/AuthModal'
 import { useAuth } from '../../context/AuthContext'
 import { defaults, previewStyle, readWorkspacePreview } from '../../design-theme'
 import '../../styles/graphlabs-studio.css'
-import { defaultOptions, normalizeGraph, promptFor, starterGraph, uid, updateNode, type Graph, type GraphNode } from './graph'
+import { defaultOptions, imagesFor, normalizeGraph, promptFor, starterGraph, uid, updateNode, type Graph, type GraphNode } from './graph'
 import { GraphCanvas } from './GraphCanvas'
 import { GraphLabsDemo } from './GraphLabsDemo'
 import { useTheme } from './useTheme'
@@ -501,8 +501,10 @@ function Studio({
           model: node.data.model,
           prompt: prompt.trim(),
           projectId,
-          options: node.data.options,
+          // `imageUrl` was a free-text option before IMAGE nodes existed.
+          options: Object.fromEntries(Object.entries(node.data.options).filter(([k]) => k !== 'imageUrl')),
           billing: activeSource ? { scope: activeSource.scope, scopeId: activeSource.scopeId } : undefined,
+          inputMediaIds: imagesFor(g, nodeId),
         })
         refreshSources()
         patchNode(nodeId, (n) =>
@@ -525,7 +527,11 @@ function Studio({
     g.nodes.filter((n) => {
       if (n.type !== 'generate' || n.data.status === 'running' || n.data.status === 'queued') return false
       const model = catalog.find((m) => m.id === n.data.model)
-      return Boolean(model?.available && (!model.promptRequired || promptFor(g, n.id)?.trim()))
+      return Boolean(
+        model?.available &&
+          (!model.promptRequired || promptFor(g, n.id)?.trim()) &&
+          imagesFor(g, n.id).length >= model.imageInputs.min,
+      )
     })
 
   const runningJobs = (graph?.nodes ?? [])
@@ -864,6 +870,13 @@ function Studio({
                   onOpenSettings={() => updateUrl({ tab: 'parametres' })}
                   onChange={changeGraph}
                   onRun={run}
+                  media={allMedia}
+                  onUploadImage={async (file) => {
+                    if (!projectId) return null
+                    const created = await uploadMedia(projectId, file)
+                    setAllMedia((list) => [created, ...list])
+                    return created
+                  }}
                 />
               ) : (
                 <div className="h-full flex items-center justify-center text-sm text-stone-500" role="status">
