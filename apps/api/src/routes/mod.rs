@@ -89,6 +89,8 @@ pub fn router(state: AppState) -> Router {
         .route("/public/media/{id}", get(media::public_content))
         // AI generation
         .route("/catalog/models", get(catalog::models))
+        .route("/catalog/kie", get(catalog::market))
+        .route("/catalog/kie/{*slug}", get(catalog::market_variants))
         .route(
             "/generations",
             get(generations::list).post(generations::create),

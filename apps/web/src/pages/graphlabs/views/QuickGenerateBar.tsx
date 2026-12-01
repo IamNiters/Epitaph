@@ -12,6 +12,7 @@ import {
   type GenerationJob,
   type Media,
 } from '../../../api/studio'
+import { KieModelBrowser, MODEL_OPTION_LABELS } from '../KieModelBrowser'
 
 const MAX_PROMPT = 4000
 const MAX_COUNT = 4
@@ -73,26 +74,23 @@ export function QuickGenerateBar({ catalog, projectId, billing, noKey, jobs }: Q
   const models = catalog.filter((m) => m.kind === 'image' && m.available && m.imageInputs.min === 0)
   const [prompt, setPrompt] = useState('')
   const [modelId, setModelId] = useState('')
-  const [ratio, setRatio] = useState('')
+  const [settings, setSettings] = useState<Record<string, string>>({})
+  const [browse, setBrowse] = useState(false)
   const [count, setCount] = useState(1)
   const [error, setError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
 
   const model = models.find((m) => m.id === modelId) ?? models[0]
-  const ratioOption = model?.options.find((o) => o.name === 'aspectRatio')
-  const ratioValue = ratioOption?.values?.includes(ratio) ? ratio : (ratioOption?.default ?? '')
 
   async function submit() {
     if (!model || !projectId || !billing || !prompt.trim() || submitting) return
     setSubmitting(true)
     setError(null)
     jobs.clearFailure()
-    const options: Record<string, string> = {}
-    if (ratioOption && ratioValue) options.aspectRatio = ratioValue
     const started: GenerationJob[] = []
     try {
       for (let i = 0; i < count; i++) {
-        started.push(await startGeneration({ model: model.id, prompt: prompt.trim(), projectId, options, billing }))
+        started.push(await startGeneration({ model: model.id, prompt: prompt.trim(), projectId, options: settings, billing }))
       }
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Impossible de lancer la génération.'
@@ -103,7 +101,7 @@ export function QuickGenerateBar({ catalog, projectId, billing, noKey, jobs }: Q
     }
   }
 
-  const estimate = (model?.creditsEstimate ?? 0) * count
+  const estimate = (model?.resolutionCredits?.[settings.resolution] ?? model?.creditsEstimate ?? 0) * count
   const canSubmit = Boolean(model && projectId && billing && prompt.trim() && !submitting)
 
   return (
@@ -124,39 +122,32 @@ export function QuickGenerateBar({ catalog, projectId, billing, noKey, jobs }: Q
         className="w-full resize-none bg-transparent px-1.5 text-sm text-stone-900 dark:text-stone-100 placeholder:text-stone-400 outline-none"
       />
       <div className="flex flex-wrap items-center gap-2">
-        <label className="inline-flex items-center gap-1.5 rounded-xl border border-stone-200/80 dark:border-white/10 bg-white/70 dark:bg-white/[0.05] px-2 py-1">
+        <button type="button" onClick={() => setBrowse(true)} aria-haspopup="dialog"
+          title={model?.description}
+          className="inline-flex items-center gap-1.5 rounded-xl border border-stone-200/80 dark:border-white/10 bg-white/70 dark:bg-white/[0.05] px-2.5 py-1.5 text-xs font-medium text-stone-800 dark:text-stone-100">
           <Sparkles size={13} className="text-[#7456F1] dark:text-[#C8B5F5]" />
-          <select
-            value={model?.id ?? ''}
-            onChange={(e) => {
-              setModelId(e.target.value)
-              setRatio('')
-            }}
-            aria-label="Modèle"
-            title={model?.description}
-            className="bg-transparent text-xs font-medium text-stone-800 dark:text-stone-100 outline-none"
-          >
-            {models.length === 0 && <option value="">Aucun modèle</option>}
-            {models.map((m) => (
-              <option key={m.id} value={m.id} title={m.description}>
-                {m.label}
-              </option>
-            ))}
-          </select>
-        </label>
-        {ratioOption?.values && (
-          <select
-            value={ratioValue}
-            onChange={(e) => setRatio(e.target.value)}
-            aria-label="Format"
-            className="rounded-xl border border-stone-200/80 dark:border-white/10 bg-white/70 dark:bg-white/[0.05] px-2 py-1.5 text-xs font-medium text-stone-800 dark:text-stone-100 outline-none"
-          >
-            {ratioOption.values.map((v) => (
-              <option key={v} value={v}>
-                {v}
-              </option>
-            ))}
-          </select>
+          {model?.label ?? 'Choisir un modèle'}
+        </button>
+        {model?.options.map((option) => option.values && (
+          <label key={option.name} className="inline-flex items-center gap-1 rounded-xl border border-stone-200/80 dark:border-white/10 bg-white/70 dark:bg-white/[0.05] px-2 py-1.5 text-xs">
+            <span className="text-stone-500 dark:text-stone-400">{MODEL_OPTION_LABELS[option.name] ?? option.name}</span>
+            <select value={settings[option.name] ?? option.default ?? ''} onChange={(event) => {
+              const value = event.target.value
+              setSettings((current) => ({ ...current, [option.name]: value }))
+            }} className="bg-transparent font-medium">
+              {option.values.map((value) => <option key={value} value={value}>{value}</option>)}
+            </select>
+          </label>
+        ))}
+        {browse && (
+          <KieModelBrowser models={models} selectedId={model?.id} initialTask="Text to Image" onClose={() => setBrowse(false)}
+            onSelect={(id) => {
+              if (id !== model?.id) {
+                setModelId(id)
+                setSettings({})
+              }
+              setBrowse(false)
+            }} />
         )}
         <div className="inline-flex items-center rounded-xl border border-stone-200/80 dark:border-white/10 bg-white/70 dark:bg-white/[0.05]" title="Nombre d’images">
           <button type="button" aria-label="Une image de moins" disabled={count <= 1} onClick={() => setCount((c) => c - 1)} className="px-2 py-1.5 disabled:opacity-30">

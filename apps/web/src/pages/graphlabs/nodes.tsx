@@ -1,5 +1,6 @@
 import { useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
-import { AlertCircle, Film, Image as ImageIcon, ImagePlus, Inbox, Loader2, Play, Settings, Type, Upload, Wand2, X } from 'lucide-react'
+import { AlertCircle, Film, Image as ImageIcon, ImagePlus, Inbox, Loader2, Play, Settings, SlidersHorizontal, Type, Upload, Wand2, X } from 'lucide-react'
+import { KieModelBrowser, MODEL_OPTION_LABELS } from './KieModelBrowser'
 import { mediaUrl, type CatalogModel, type Media } from '../../api/studio'
 import {
   NODE_WIDTH,
@@ -332,6 +333,7 @@ function GenerateBody({
   blockedReason,
 }: NodeCardProps & { node: Extract<GraphNode, { type: 'generate' }> }) {
   const models = catalog.filter((m) => m.kind === node.data.kind)
+  const [browse, setBrowse] = useState(false)
   const model = catalog.find((m) => m.id === node.data.model)
   const running = node.data.status === 'running' || node.data.status === 'queued'
   const prompt = promptFor(graph, node.id)
@@ -370,23 +372,26 @@ function GenerateBody({
   return (
     <div className="flex flex-col gap-2.5">
       <div className="flex items-center gap-1.5">
-        <select
-          aria-label="Modèle"
+        <button
+          type="button"
+          aria-haspopup="dialog"
           title={model && modelTip(model)}
-          value={node.data.model}
           disabled={running}
           onPointerDown={stop}
-          onChange={(e) => setModel(e.target.value)}
-          className={`${fieldClass} min-w-0 flex-1`}
+          onClick={() => setBrowse(true)}
+          className={`${fieldClass} min-w-0 flex-1 flex items-center justify-between gap-1.5 text-left disabled:opacity-60`}
         >
-          {!model && <option value="">Choisir un modèle…</option>}
-          {models.map((m) => (
-            <option key={m.id} value={m.id} title={modelTip(m)}>
-              {m.label}
-              {m.available ? '' : ' (indisponible)'}
-            </option>
-          ))}
-        </select>
+          <span className="truncate">{model?.label ?? 'Choisir un modèle…'}</span>
+          <SlidersHorizontal size={13} className="shrink-0" />
+        </button>
+        {browse && (
+          <KieModelBrowser models={models} selectedId={node.data.model}
+            initialTask={node.data.kind === 'upscale' ? 'Image Upscale' : ''}
+            onClose={() => setBrowse(false)} onSelect={(id) => {
+              if (id !== node.data.model) setModel(id)
+              setBrowse(false)
+            }} />
+        )}
         {onOpenSettings && (
           <button
             type="button"
@@ -411,7 +416,7 @@ function GenerateBody({
                 opt.values ? '' : 'col-span-2'
               }`}
             >
-              {OPTION_LABELS[opt.name] ?? opt.name}
+              {MODEL_OPTION_LABELS[opt.name] ?? opt.name}
               {opt.values ? (
                 <select
                   value={node.data.options[opt.name] || opt.default || ''}
@@ -479,19 +484,10 @@ function GenerateBody({
   )
 }
 
-const OPTION_LABELS: Record<string, string> = {
-  aspectRatio: 'Format',
-  outputFormat: 'Fichier',
-  sound: 'Audio',
-  duration: 'Durée (s)',
-  resolution: 'Résolution',
-  imageUrl: 'Image source',
-  upscaleFactor: 'Facteur',
-}
-
 const OPTION_HINTS: Record<string, string> = {
   aspectRatio: 'Rapport largeur / hauteur de la sortie.',
   outputFormat: 'Type de fichier de l’image générée.',
+  background: 'Fond opaque, transparent ou choisi par le modèle.',
   resolution: 'Définition de la sortie.',
   duration: 'Longueur de la vidéo en secondes.',
   sound: 'Génère une piste audio avec la vidéo.',

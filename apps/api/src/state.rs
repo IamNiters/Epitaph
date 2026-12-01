@@ -5,6 +5,7 @@ use sqlx::PgPool;
 use crate::{
     adapters::{ai::GenerationProvider, llm::LanguageModel, mailer::Mailer, storage::Storage},
     config::Config,
+    modules::kie_market::KieMarket,
     rate_limit::RateLimiter,
     secrets::SecretBox,
 };
@@ -15,6 +16,7 @@ pub struct AppState {
     pub db: PgPool,
     pub storage: Arc<Storage>,
     pub ai: Arc<dyn GenerationProvider>,
+    pub kie_market: Arc<KieMarket>,
     pub mailer: Arc<dyn Mailer>,
     pub auth_limiter: Arc<RateLimiter>,
     /// Prompt assistant and Battle Prompt scoring; `None` disables them (503).

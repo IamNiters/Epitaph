@@ -87,6 +87,96 @@ const KLING_SOUND: OptionSpec = OptionSpec {
     required: false,
 };
 
+const fn choice(
+    name: &'static str,
+    values: &'static [&'static str],
+    default: &'static str,
+) -> OptionSpec {
+    OptionSpec {
+        name,
+        values: Some(values),
+        default: Some(default),
+        required: false,
+    }
+}
+
+const fn image(
+    id: &'static str,
+    label: &'static str,
+    description: &'static str,
+    min: usize,
+    max: usize,
+    options: &'static [OptionSpec],
+) -> ModelSpec {
+    ModelSpec {
+        id,
+        label,
+        description,
+        kind: "image",
+        prompt_required: true,
+        image_inputs: ImageInputs { min, max },
+        options,
+    }
+}
+
+const RESOLUTION_4K: OptionSpec = choice("resolution", &["1K", "2K", "4K"], "1K");
+const FORMAT_PNG_JPEG: OptionSpec = choice("outputFormat", &["png", "jpeg"], "png");
+const NANO_OPTIONS: &[OptionSpec] = &[
+    choice(
+        "aspectRatio",
+        &[
+            "auto", "1:1", "2:3", "3:2", "1:4", "4:1", "3:4", "4:3", "4:5", "5:4", "1:8", "8:1",
+            "9:16", "16:9", "21:9",
+        ],
+        "auto",
+    ),
+    RESOLUTION_4K,
+    choice("outputFormat", &["jpg", "png"], "jpg"),
+];
+const GPT_IMAGE_2_OPTIONS: &[OptionSpec] = &[
+    choice(
+        "aspectRatio",
+        &[
+            "auto", "1:1", "3:2", "2:3", "4:3", "3:4", "16:9", "9:16", "2:1", "1:2", "3:1", "1:3",
+            "21:9", "9:21", "5:4", "4:5",
+        ],
+        "auto",
+    ),
+    RESOLUTION_4K,
+    choice("background", &["opaque", "transparent", "auto"], "opaque"),
+];
+const SEEDREAM_RATIOS: &[&str] = &["1:1", "4:3", "3:4", "16:9", "9:16", "2:3", "3:2", "21:9"];
+const SEEDREAM_55_RESOLUTION: OptionSpec = choice("resolution", &["1K", "1.5K", "2K", "3K"], "2K");
+const SEEDREAM_55_BACKGROUND: OptionSpec =
+    choice("background", &["auto", "transparent", "opaque"], "auto");
+const SEEDREAM_FLASH_OPTIONS: &[OptionSpec] = &[
+    choice("aspectRatio", SEEDREAM_RATIOS, "1:1"),
+    choice("resolution", &["1K", "1.5K", "2K"], "1K"),
+    choice("outputFormat", &["jpeg", "png"], "jpeg"),
+];
+const MINIMAX_OPTIONS: &[OptionSpec] = &[
+    choice(
+        "aspectRatio",
+        &[
+            "auto", "1:1", "5:4", "4:3", "3:2", "16:9", "21:9", "4:5", "3:4", "2:3", "9:16",
+        ],
+        "auto",
+    ),
+    choice("resolution", &["1K", "2K", "4K"], "2K"),
+    FORMAT_PNG_JPEG,
+];
+const FLUX_3_OPTIONS: &[OptionSpec] = &[
+    choice(
+        "aspectRatio",
+        &[
+            "1:1", "4:3", "3:4", "3:2", "2:3", "16:9", "9:16", "21:9", "9:21", "auto",
+        ],
+        "1:1",
+    ),
+    RESOLUTION_4K,
+    choice("outputFormat", &["png", "jpeg", "webp"], "png"),
+];
+
 pub const MODELS: &[ModelSpec] = &[
     ModelSpec {
         id: "flux-kontext-pro",
@@ -127,27 +217,29 @@ pub const MODELS: &[ModelSpec] = &[
         description: "Crée des images jusqu’en 4K à partir d’un prompt et de dix images de référence au maximum.",
         prompt_required: true,
         image_inputs: ImageInputs { min: 0, max: 10 },
-        options: &[
-            OptionSpec {
-                name: "aspectRatio",
-                values: Some(&["auto", "1:1", "2:3", "3:2", "1:4", "4:1", "3:4", "4:3", "4:5", "5:4", "1:8", "8:1", "9:16", "16:9", "21:9"]),
-                default: Some("auto"),
-                required: false,
-            },
-            OptionSpec {
-                name: "resolution",
-                values: Some(&["1K", "2K", "4K"]),
-                default: Some("1K"),
-                required: false,
-            },
-            OptionSpec {
-                name: "outputFormat",
-                values: Some(&["jpg", "png"]),
-                default: Some("jpg"),
-                required: false,
-            },
-        ],
+        options: NANO_OPTIONS,
     },
+    image("nano-banana-2-1", "Nano Banana 2.1", "Création et retouche jusqu’en 4K, avec jusqu’à dix références.", 0, 10, NANO_OPTIONS),
+    image("gpt-image-2-text-to-image", "GPT Image 2 · Création", "Image jusqu’en 4K avec texte lisible et fond transparent en option.", 0, 0, GPT_IMAGE_2_OPTIONS),
+    image("gpt-image-2-image-to-image", "GPT Image 2 · Retouche", "Retouche guidée par un prompt et une à seize images.", 1, 16, GPT_IMAGE_2_OPTIONS),
+    image("seedream/5-5-text-to-image", "Seedream 5.5 · Création", "Crée des illustrations et des visuels jusqu’en 3K.", 0, 0, &[
+        choice("aspectRatio", SEEDREAM_RATIOS, "1:1"), SEEDREAM_55_RESOLUTION,
+        FORMAT_PNG_JPEG, SEEDREAM_55_BACKGROUND,
+    ]),
+    image("seedream/5-5-image-to-image", "Seedream 5.5 · Retouche", "Retouche et compose jusqu’à dix images de référence.", 1, 10, &[
+        choice("aspectRatio", &["auto", "1:1", "4:3", "3:4", "16:9", "9:16", "2:3", "3:2", "21:9"], "auto"),
+        SEEDREAM_55_RESOLUTION, FORMAT_PNG_JPEG, SEEDREAM_55_BACKGROUND,
+    ]),
+    image("seedream/5-flash-text-to-image", "Seedream 5.0 Flash · Création", "Génération d’images jusqu’en 2K, au même tarif par image.", 0, 0, SEEDREAM_FLASH_OPTIONS),
+    image("seedream/5-flash-image-to-image", "Seedream 5.0 Flash · Retouche", "Retouche jusqu’en 2K avec une à dix images de référence.", 1, 10, SEEDREAM_FLASH_OPTIONS),
+    image("minimax-h3/text-to-image", "MiniMax H3 Image · Création", "Crée des images jusqu’en 4K, avec un choix de formats portrait et paysage.", 0, 0, MINIMAX_OPTIONS),
+    image("minimax-h3/image-edit", "MiniMax H3 Image · Retouche", "Retouche une à seize images et exporte en PNG ou JPEG.", 1, 16, MINIMAX_OPTIONS),
+    image("flux-3/klein-text-to-image", "FLUX 3 Klein · Création", "Crée des images jusqu’en 4K, en PNG, JPEG ou WebP.", 0, 0, FLUX_3_OPTIONS),
+    image("flux-3/klein-edit-image", "FLUX 3 Klein · Retouche", "Retouche et combine jusqu’à dix références à partir d’un prompt.", 1, 10, FLUX_3_OPTIONS),
+    image("kling-4-0/image", "Kling Image 4.0", "Crée ou retouche une image en 2K, 4K ou 8K avec jusqu’à dix références.", 0, 10, &[
+        choice("aspectRatio", &["auto", "9:16", "2:3", "3:4", "1:1", "4:3", "3:2", "16:9", "21:9"], "auto"),
+        choice("resolution", &["2k", "4k", "8k"], "2k"),
+    ]),
     ModelSpec {
         id: "veo3-fast",
         kind: "video",
@@ -214,7 +306,11 @@ pub const MODELS: &[ModelSpec] = &[
 /// charge reported by KIE (`creditsConsumed`) replaces it once the job ends.
 /// Upscaling is billed on output pixels, unknown in advance: the estimate
 /// assumes the larger tier for each factor.
-pub fn estimated_credits(model_id: &str, options: &BTreeMap<String, String>) -> f64 {
+pub fn estimated_credits(
+    model_id: &str,
+    options: &BTreeMap<String, String>,
+    image_count: usize,
+) -> f64 {
     let opt = |k: &str| options.get(k).map(String::as_str).unwrap_or("");
     match model_id {
         "flux-kontext-pro" => 5.0,
@@ -225,6 +321,42 @@ pub fn estimated_credits(model_id: &str, options: &BTreeMap<String, String>) -> 
             "2K" => 12.0,
             _ => 8.0,
         },
+        "nano-banana-2-1" => match opt("resolution") {
+            "4K" => 9.0,
+            "2K" => 6.0,
+            _ => 4.0,
+        },
+        "gpt-image-2-text-to-image" | "gpt-image-2-image-to-image" => match opt("resolution") {
+            "4K" => 16.0,
+            "2K" => 10.0,
+            _ => 6.0,
+        },
+        "seedream/5-5-text-to-image" | "seedream/5-5-image-to-image" => {
+            let base = match opt("resolution") {
+                "3K" => 14.2,
+                "2K" => 6.3,
+                _ => 3.6,
+            };
+            base + 1.44 * image_count as f64
+        }
+        "seedream/5-flash-text-to-image" | "seedream/5-flash-image-to-image" => 3.24,
+        "minimax-h3/text-to-image" | "minimax-h3/image-edit" => {
+            let base = if opt("resolution") == "4K" { 5.5 } else { 1.8 };
+            base + 0.5 * image_count as f64
+        }
+        "flux-3/klein-text-to-image" | "flux-3/klein-edit-image" => match opt("resolution") {
+            "4K" => 6.5,
+            "2K" => 2.5,
+            _ => 1.6,
+        },
+        "kling-4-0/image" => {
+            let base = match opt("resolution") {
+                "8k" => 28.3,
+                "4k" => 17.0,
+                _ => 11.3,
+            };
+            base + 0.5 * image_count as f64
+        }
         "veo3-fast" => match opt("resolution") {
             "1080p" => 65.0,
             _ => 60.0,
@@ -243,6 +375,27 @@ pub fn estimated_credits(model_id: &str, options: &BTreeMap<String, String>) -> 
             _ => 12.0,
         },
         _ => 0.0,
+    }
+}
+
+pub fn market_slug(id: &str) -> &'static str {
+    match id {
+        "flux-kontext-pro" | "flux-kontext-max" => "flux-kontext-api",
+        "gpt-4o-image" => "4o-image-api",
+        "nano-banana-2" => "nano-banana-2",
+        "nano-banana-2-1" => "nano-banana-2-1",
+        "gpt-image-2-text-to-image" | "gpt-image-2-image-to-image" => "gpt-image-2",
+        "seedream/5-5-text-to-image" | "seedream/5-5-image-to-image" => "seedream-5-5",
+        "seedream/5-flash-text-to-image" | "seedream/5-flash-image-to-image" => {
+            "seedream-5-0-flash"
+        }
+        "minimax-h3/text-to-image" | "minimax-h3/image-edit" => "minimax-h3-image",
+        "flux-3/klein-text-to-image" | "flux-3/klein-edit-image" => "flux-3",
+        "kling-4-0/image" => "kling-image-4-0",
+        "veo3-fast" | "veo3-quality" => "veo-3-1",
+        "kling-2.6/text-to-video" | "kling-2.6/image-to-video" => "kling-2-6",
+        "image-upscale" => "image-upscaler",
+        _ => "",
     }
 }
 
@@ -341,5 +494,24 @@ mod tests {
             resolve_options(up, Some(&opts(json!({"imageUrl": "https://x.io/a.png"})))).is_err(),
             "images come from input media, not free URLs"
         );
+    }
+
+    #[test]
+    fn modern_image_prices_account_for_resolution_and_reference_images() {
+        let kling = opts(json!({"resolution": "8k"}));
+        let kling = resolve_options(find("kling-4-0/image").unwrap(), Some(&kling)).unwrap();
+        assert_eq!(estimated_credits("kling-4-0/image", &kling, 2), 29.3);
+
+        let seedream = resolve_options(find("seedream/5-5-image-to-image").unwrap(), None).unwrap();
+        assert!(
+            (estimated_credits("seedream/5-5-image-to-image", &seedream, 2) - 9.18).abs() < 0.0001
+        );
+        for model in MODELS {
+            assert!(
+                !market_slug(model.id).is_empty(),
+                "{} has no market page",
+                model.id
+            );
+        }
     }
 }

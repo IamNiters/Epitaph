@@ -7,6 +7,7 @@ pub mod courses;
 pub mod documents;
 pub mod education;
 pub mod generations;
+pub mod kie_market;
 pub mod media;
 pub mod media_links;
 pub mod password_resets;
