@@ -37,6 +37,9 @@ export function HomePage() {
   const all = classes.data ?? []
   const visible = all.filter((c) => showArchived || !c.archived)
   const archivedCount = all.filter((c) => c.archived).length
+  // Students join classes; creating an organization is for teachers and staff
+  // (the API allows any account, the hint only declutters the student view).
+  const canCreateOrg = user?.role !== 'student'
   const teaching = all.some((c) => c.myRole === 'teacher') || (orgs.data ?? []).some((o) => o.myRole !== 'student')
 
   return (
@@ -51,7 +54,7 @@ export function HomePage() {
         </p>
       </section>
 
-      <div className="grid gap-4 md:grid-cols-2">
+      <div className={`grid gap-4 ${canCreateOrg ? 'md:grid-cols-2' : ''}`}>
         <Card className="p-5">
           <form onSubmit={onJoin} className="flex flex-col gap-3">
             <div className="flex items-center gap-2 font-semibold">
@@ -74,19 +77,21 @@ export function HomePage() {
             <ErrorNote message={join.error} />
           </form>
         </Card>
-        <Card className="p-5 flex flex-col gap-3">
-          <div className="flex items-center gap-2 font-semibold">
-            <Building2 size={16} /> Créer un établissement
-          </div>
-          <p className="text-sm text-stone-500 dark:text-stone-400">
-            École, département ou atelier : l’établissement regroupe vos enseignant·es et vos classes. Vous en serez propriétaire.
-          </p>
-          <div>
-            <Button onClick={() => setOrgOpen(true)}>
-              <Plus size={14} /> Nouvel établissement
-            </Button>
-          </div>
-        </Card>
+        {canCreateOrg && (
+          <Card className="p-5 flex flex-col gap-3">
+            <div className="flex items-center gap-2 font-semibold">
+              <Building2 size={16} /> Créer un établissement
+            </div>
+            <p className="text-sm text-stone-500 dark:text-stone-400">
+              École, département ou atelier : l’établissement regroupe vos enseignant·es et vos classes. Vous en serez propriétaire.
+            </p>
+            <div>
+              <Button onClick={() => setOrgOpen(true)}>
+                <Plus size={14} /> Nouvel établissement
+              </Button>
+            </div>
+          </Card>
+        )}
       </div>
 
       <section>

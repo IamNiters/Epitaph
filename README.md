@@ -293,6 +293,7 @@ Pages principales :
 | Route | Contenu |
 |---|---|
 | `/` | Landing page |
+| `/espace` | Mon espace : point d’arrivée après inscription ou connexion, accès à tous les studios avec un seul compte |
 | `/apps/graphlabs`, `/apps/graphlabs/studio` | Présentation et studio GraphLabs (workflows de nœuds, génération IA) |
 | `/apps/layer`, `/apps/layer/studio` | Présentation et éditeur d’images à calques |
 | `/apps/aula`, `/apps/aula/espace` | Présentation et espace éducatif Aula (classes, devoirs, rendus) |

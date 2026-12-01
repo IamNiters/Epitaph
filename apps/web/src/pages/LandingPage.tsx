@@ -799,6 +799,16 @@ export function LandingPage() {
     })
   }
 
+  /** Primary call to action: sign up when signed out, otherwise go to the app hub. */
+  function startAccount() {
+    if (user) {
+      navigate('/espace')
+      return
+    }
+    setAuthModalMode('register')
+    setAuthModalOpen(true)
+  }
+
   function scrollToSection(sectionId: string) {
     const target = document.getElementById(sectionId)
     if (target) {
@@ -913,10 +923,10 @@ export function LandingPage() {
               </button>
               <button
                 type="button"
-                onClick={() => openWorkspace()}
+                onClick={() => navigate('/espace')}
                 className="text-xs font-medium tracking-tight bg-stone-300 text-stone-900 px-4 py-2 rounded-full hover:bg-white transition-colors duration-300"
               >
-                Ouvrir l’atelier
+                Mon espace
               </button>
             </>
           ) : (
@@ -933,7 +943,7 @@ export function LandingPage() {
               </button>
               <button
                 type="button"
-                onClick={() => openWorkspace()}
+                onClick={startAccount}
                 className="text-xs font-medium tracking-tight bg-stone-300 text-stone-900 px-4 py-2 rounded-full hover:bg-white transition-colors duration-300"
               >
                 Commencer
@@ -1015,7 +1025,7 @@ export function LandingPage() {
             <div className="flex flex-col sm:flex-row gap-4 hero-buttons">
               <button
                 type="button"
-                onClick={() => openWorkspace()}
+                onClick={startAccount}
                 className="btn-primary magnetic-btn px-8 py-3.5 rounded-full text-sm font-medium flex items-center justify-center gap-2"
               >
                 Commencer à créer
@@ -1517,7 +1527,7 @@ export function LandingPage() {
         onClose={() => setAuthModalOpen(false)}
         onSuccess={() => {
           setAuthModalOpen(false)
-          openWorkspace()
+          navigate('/espace')
         }}
         onContinueLocal={() => {
           setAuthModalOpen(false)
