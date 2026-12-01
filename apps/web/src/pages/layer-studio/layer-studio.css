@@ -1,6 +1,14 @@
 /* Layer studio — Photoshop / Photopea / Photocraft-grade workspace in the EPITAPH design system. */
 
 .ls {
+  /* EPITAPH base tokens (explicit so Layer works standalone without .epitaph-landing) */
+  --bg-color: #f7f7f5;
+  --surface-color: #ffffff;
+  --text-primary: #1c1b1a;
+  --text-secondary: #5c5b58;
+  --border-subtle: rgba(28, 27, 26, 0.08);
+  color-scheme: light;
+
   --ls-accent: #ff8265;
   --ls-accent-strong: #f06748;
   --ls-accent-soft: rgba(255, 197, 177, 0.42);
@@ -11,7 +19,7 @@
   --ls-line: rgba(28, 27, 26, 0.095);
   --ls-line-strong: rgba(28, 27, 26, 0.16);
   --ls-hover: rgba(28, 27, 26, 0.055);
-  --ls-muted: #7c7975;
+  --ls-muted: #6e6b67;
   --ls-canvas-bg: #e5e3de;
   --ls-ruler-bg: color-mix(in srgb, var(--surface-color, #ffffff) 88%, var(--bg-color, #f7f7f5));
   --ls-ruler-tick: rgba(28, 27, 26, 0.34);
@@ -30,19 +38,26 @@
 }
 
 .ls[data-theme='dark'] {
-  --ls-accent-soft: rgba(255, 130, 101, 0.22);
-  --ls-accent-tint: rgba(255, 130, 101, 0.13);
+  --bg-color: #0e0e10;
+  --surface-color: #17171b;
+  --text-primary: #f4f4f2;
+  --text-secondary: #c2c3cc;
+  --border-subtle: rgba(255, 255, 255, 0.09);
+  color-scheme: dark;
+
+  --ls-accent-soft: rgba(255, 130, 101, 0.26);
+  --ls-accent-tint: rgba(255, 130, 101, 0.15);
   --ls-panel: #141417;
-  --ls-panel-elevated: #1b1b1f;
+  --ls-panel-elevated: #1c1c21;
   --ls-panel-recessed: #0f0f12;
-  --ls-line: rgba(255, 255, 255, 0.085);
-  --ls-line-strong: rgba(255, 255, 255, 0.15);
-  --ls-hover: rgba(255, 255, 255, 0.065);
-  --ls-muted: #8f909a;
+  --ls-line: rgba(255, 255, 255, 0.1);
+  --ls-line-strong: rgba(255, 255, 255, 0.18);
+  --ls-hover: rgba(255, 255, 255, 0.085);
+  --ls-muted: #a1a2ae;
   --ls-canvas-bg: #0b0b0e;
   --ls-ruler-bg: #131316;
-  --ls-ruler-tick: rgba(255, 255, 255, 0.28);
-  --ls-ruler-text: rgba(255, 255, 255, 0.56);
+  --ls-ruler-tick: rgba(255, 255, 255, 0.34);
+  --ls-ruler-text: rgba(255, 255, 255, 0.66);
   --ls-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.05);
   --ls-shadow-float: 0 18px 44px -14px rgba(0, 0, 0, 0.65), 0 0 0 1px var(--ls-line-strong);
 }
@@ -971,7 +986,7 @@
   border-radius: 8px;
   border: 1px solid transparent;
   background: none;
-  color: var(--ls-muted);
+  color: var(--text-secondary);
   display: inline-flex;
   align-items: center;
   justify-content: center;
