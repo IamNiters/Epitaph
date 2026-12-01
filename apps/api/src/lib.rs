@@ -18,6 +18,7 @@ use crate::{
     adapters::{
         ai::{GenerationProvider, NoProvider},
         kie::KieProvider,
+        llm::{AnthropicModel, LanguageModel},
         mailer::{LogMailer, Mailer},
         storage::Storage,
     },
@@ -62,6 +63,16 @@ pub async fn build_state(
             Arc::new(NoProvider)
         }
     };
+    let llm: Option<Arc<dyn LanguageModel>> = match &config.llm {
+        Some(llm) => {
+            tracing::info!("Language model: {}", llm.model);
+            Some(Arc::new(AnthropicModel::new(llm)?))
+        }
+        None => {
+            tracing::info!("Language model: none configured (assistant and scoring disabled)");
+            None
+        }
+    };
     let mailer = mailer.unwrap_or_else(|| {
         Arc::new(LogMailer {
             reveal_links: config.app_env == AppEnv::Development,
@@ -70,6 +81,8 @@ pub async fn build_state(
 
     Ok(AppState {
         auth_limiter: Arc::new(RateLimiter::per_minute(config.auth_rate_limit_per_minute)),
+        llm,
+        llm_limiter: Arc::new(RateLimiter::per_minute(config.llm_rate_limit_per_minute)),
         http: reqwest::Client::builder()
             .timeout(Duration::from_secs(300))
             .build()?,

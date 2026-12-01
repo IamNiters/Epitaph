@@ -250,7 +250,7 @@ function Studio({
     [user.defaultImageModel, user.defaultVideoModel, user.defaultUpscaleModel],
   )
 
-  const galleryPublic = user.galleryPublic ?? true
+  const galleryPublic = user.galleryPublic ?? false
 
   const updateUrl = useCallback(
     (patch: { tab?: GraphLabsSectionId; project?: string | null; workflow?: string | null }) => {

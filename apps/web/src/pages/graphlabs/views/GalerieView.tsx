@@ -53,7 +53,7 @@ export function GalerieView({
     setBusyId(item.id)
     setError(null)
     try {
-      const next = !(item.isPublic ?? true)
+      const next = !(item.isPublic ?? false)
       const updated = await updateMediaVisibility(item.id, next)
       onMediaChange((list) => list.map((m) => (m.id === item.id ? updated : m)))
     } catch (err) {
@@ -88,7 +88,7 @@ export function GalerieView({
               Toutes vos créations
             </h1>
             <p className="text-xs md:text-sm text-stone-500 dark:text-stone-400 mt-1">
-              Filtrez par dossier, importez vos visuels et masquez individuellement les médias que vous souhaitez garder privés.
+              Filtrez par dossier et importez vos visuels. Ils restent privés par défaut : rendez visibles à votre classe ceux que vous voulez partager.
             </p>
           </div>
 
@@ -186,7 +186,7 @@ export function GalerieView({
         ) : (
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
             {filtered.map((item) => {
-              const isPublic = item.isPublic ?? true
+              const isPublic = item.isPublic ?? false
               const effectivePublic = galleryPublic && isPublic
               return (
                 <article

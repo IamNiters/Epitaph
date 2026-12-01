@@ -1,5 +1,3 @@
-use std::collections::HashSet;
-
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 use sqlx::{FromRow, PgPool};
@@ -137,7 +135,8 @@ struct EntryRow {
     submitted_at: DateTime<Utc>,
 }
 
-const SESSION_SELECT: &str = "SELECT b.id, b.class_id, b.created_by, uc.display_name AS creator_name,
+const SESSION_SELECT: &str =
+    "SELECT b.id, b.class_id, b.created_by, uc.display_name AS creator_name,
         b.mode, b.title, b.status, b.round_number, b.target_prompt, b.target_image_url, b.brief,
         b.challenger_a_id, ua.display_name AS challenger_a_name,
         b.challenger_b_id, ub.display_name AS challenger_b_name,
@@ -181,7 +180,11 @@ async fn hydrate(db: &PgPool, row: SessionRow, viewer_id: Uuid) -> AppResult<Bat
         title: row.title,
         status: row.status,
         round_number: row.round_number,
-        target_prompt: if reveal_target { row.target_prompt } else { None },
+        target_prompt: if reveal_target {
+            row.target_prompt
+        } else {
+            None
+        },
         target_image_url: row.target_image_url,
         brief: row.brief,
         challenger_a_id: row.challenger_a_id,
@@ -247,6 +250,26 @@ pub async fn class_id_of(db: &PgPool, battle_id: Uuid) -> AppResult<Uuid> {
         .ok_or(AppError::NotFound)
 }
 
+/// Hidden reference prompt of an open "guess the prompt" duel, if any.
+pub async fn guess_target(db: &PgPool, battle_id: Uuid) -> AppResult<Option<String>> {
+    Ok(sqlx::query_scalar(
+        "SELECT target_prompt FROM battle_sessions
+         WHERE id = $1 AND mode = 'guess_prompt' AND status = 'open'",
+    )
+    .bind(battle_id)
+    .fetch_optional(db)
+    .await?
+    .flatten())
+}
+
+pub async fn creator_of(db: &PgPool, battle_id: Uuid) -> AppResult<Uuid> {
+    sqlx::query_scalar("SELECT created_by FROM battle_sessions WHERE id = $1")
+        .bind(battle_id)
+        .fetch_optional(db)
+        .await?
+        .ok_or(AppError::NotFound)
+}
+
 pub struct NewBattle<'a> {
     pub class_id: Uuid,
     pub created_by: Uuid,
@@ -289,18 +312,18 @@ pub async fn upsert_entry(
     prompt: &str,
     media_id: Option<Uuid>,
     image_url: Option<&str>,
+    score: Option<(i32, String)>,
 ) -> AppResult<BattleView> {
     #[derive(FromRow)]
     struct BattleMeta {
         mode: String,
         status: String,
-        target_prompt: Option<String>,
         challenger_a_id: Option<Uuid>,
         challenger_b_id: Option<Uuid>,
     }
 
     let meta: BattleMeta = sqlx::query_as(
-        "SELECT mode, status, target_prompt, challenger_a_id, challenger_b_id
+        "SELECT mode, status, challenger_a_id, challenger_b_id
          FROM battle_sessions WHERE id = $1",
     )
     .bind(battle_id)
@@ -325,12 +348,9 @@ pub async fn upsert_entry(
         ));
     }
 
-    let (ai_score, ai_feedback) = if meta.mode == "guess_prompt" {
-        let target = meta.target_prompt.as_deref().unwrap_or("");
-        let (score, feedback) = score_prompt_proximity(target, prompt);
-        (Some(score), Some(feedback))
-    } else {
-        (None, None)
+    let (ai_score, ai_feedback) = match score {
+        Some((score, feedback)) if meta.mode == "guess_prompt" => (Some(score), Some(feedback)),
+        _ => (None, None),
     };
 
     sqlx::query(
@@ -381,13 +401,12 @@ pub async fn set_status(
     viewer_id: Uuid,
     status: &str,
 ) -> AppResult<BattleView> {
-    let result = sqlx::query(
-        "UPDATE battle_sessions SET status = $2, updated_at = now() WHERE id = $1",
-    )
-    .bind(battle_id)
-    .bind(status)
-    .execute(db)
-    .await?;
+    let result =
+        sqlx::query("UPDATE battle_sessions SET status = $2, updated_at = now() WHERE id = $1")
+            .bind(battle_id)
+            .bind(status)
+            .execute(db)
+            .await?;
     if result.rows_affected() == 0 {
         return Err(AppError::NotFound);
     }
@@ -407,17 +426,18 @@ pub async fn cast_vote(
         .ok_or(AppError::NotFound)?;
 
     if status == "finished" {
-        return Err(AppError::Validation("cette manche est déjà terminée".into()));
+        return Err(AppError::Validation(
+            "cette manche est déjà terminée".into(),
+        ));
     }
 
-    let entry_owner: Uuid = sqlx::query_scalar(
-        "SELECT user_id FROM battle_entries WHERE id = $1 AND battle_id = $2",
-    )
-    .bind(entry_id)
-    .bind(battle_id)
-    .fetch_optional(db)
-    .await?
-    .ok_or(AppError::NotFound)?;
+    let entry_owner: Uuid =
+        sqlx::query_scalar("SELECT user_id FROM battle_entries WHERE id = $1 AND battle_id = $2")
+            .bind(entry_id)
+            .bind(battle_id)
+            .fetch_optional(db)
+            .await?
+            .ok_or(AppError::NotFound)?;
 
     if entry_owner == voter_id {
         return Err(AppError::Validation(
@@ -439,85 +459,4 @@ pub async fn cast_vote(
     .await?;
 
     find_view(db, battle_id, voter_id).await
-}
-
-fn normalize_tokens(input: &str) -> HashSet<String> {
-    let stop: HashSet<&str> = [
-        "le", "la", "les", "un", "une", "des", "de", "du", "et", "en", "sur", "avec", "pour",
-        "dans", "aux", "par", "the", "and", "with", "for",
-    ]
-    .into_iter()
-    .collect();
-
-    input
-        .to_lowercase()
-        .replace(['é', 'è', 'ê', 'ë'], "e")
-        .replace(['à', 'â', 'ä'], "a")
-        .replace(['î', 'ï'], "i")
-        .replace(['ô', 'ö'], "o")
-        .replace(['ù', 'û', 'ü'], "u")
-        .replace('ç', "c")
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|w| w.len() >= 3 && !stop.contains(w))
-        .map(str::to_owned)
-        .collect()
-}
-
-/// Computes an indicative AI proximity score (0..100) + concise French feedback
-/// between the secret reference prompt and a student's guessed prompt.
-pub fn score_prompt_proximity(target: &str, guess: &str) -> (i32, String) {
-    let target_tokens = normalize_tokens(target);
-    let guess_tokens = normalize_tokens(guess);
-
-    if target_tokens.is_empty() || guess_tokens.is_empty() {
-        return (
-            15,
-            "Prompt trop court : ajoutez le sujet, la lumière et le style visuel.".into(),
-        );
-    }
-
-    let mut matched = 0usize;
-    for t in &target_tokens {
-        let hit = guess_tokens.iter().any(|g| {
-            g == t
-                || (g.len() >= 4 && t.len() >= 4 && (g.starts_with(&t[..4]) || t.starts_with(&g[..4])))
-        });
-        if hit {
-            matched += 1;
-        }
-    }
-
-    let recall = matched as f64 / target_tokens.len() as f64;
-    let precision = matched as f64 / guess_tokens.len().max(1) as f64;
-    let f1 = if recall + precision > 0.0 {
-        2.0 * recall * precision / (recall + precision)
-    } else {
-        0.0
-    };
-    let richness_bonus = (guess_tokens.len().min(12) as f64 / 12.0) * 18.0;
-    let raw = (18.0 + f1 * 68.0 + richness_bonus).round().clamp(12.0, 99.0) as i32;
-
-    let feedback = if raw >= 78 {
-        "Excellente lecture visuelle : sujet, ambiance lumineuse et style très fidèles.".into()
-    } else if raw >= 55 {
-        "Bonne direction : plusieurs éléments clés sont captés, affinez matières et éclairage.".into()
-    } else {
-        "Piste intéressante : précisez davantage le sujet principal, les couleurs et le cadrage.".into()
-    };
-
-    (raw, feedback)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::score_prompt_proximity;
-
-    #[test]
-    fn closer_prompt_scores_higher() {
-        let target = "cubes geometriques 3D en verre depoli pastel, lumiere studio douce";
-        let (close, _) = score_prompt_proximity(target, "cubes 3D verre pastel lumiere douce studio");
-        let (far, _) = score_prompt_proximity(target, "foret sombre pluvieuse");
-        assert!(close > far);
-        assert!(close >= 70);
-    }
 }
