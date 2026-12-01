@@ -21,6 +21,23 @@ function hexToRgb(hex: string): [number, number, number] {
   return [(num >> 16) & 255, (num >> 8) & 255, num & 255]
 }
 
+/**
+ * App accents are pastels: fine on the dark background, nearly invisible on
+ * the light one. In light mode the glyphs use a darkened version instead.
+ */
+function inkFor([r, g, b]: [number, number, number], isDark: boolean): [number, number, number] {
+  if (isDark) return [r, g, b]
+  const k = 0.55
+  return [Math.round(r * k), Math.round(g * k), Math.round(b * k)]
+}
+
+// Glyph opacities per theme: [head, first trail glyph, rest of the trail]
+const ALPHA = {
+  dark: { head: 0.42, near: 0.24, trail: 0.15, still: 0.16 },
+  light: { head: 0.55, near: 0.36, trail: 0.2, still: 0.22 },
+}
+const TRAIL_RGB = { dark: '214, 211, 209', light: '68, 64, 60' }
+
 export function HeroAsciiMatrix({ accent, theme }: HeroAsciiMatrixProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const accentRgbRef = useRef<[number, number, number]>(hexToRgb(accent))
@@ -76,21 +93,20 @@ export function HeroAsciiMatrix({ accent, theme }: HeroAsciiMatrixProps) {
 
     // Draw one subtle static frame when reduced-motion is preferred
     if (prefersReducedMotion) {
-      const [r, g, b] = accentRgbRef.current
       const isDark = themeRef.current === 'dark'
+      const [r, g, b] = inkFor(accentRgbRef.current, isDark)
+      const a = isDark ? ALPHA.dark : ALPHA.light
       ctx.clearRect(0, 0, width, height)
       for (let i = 0; i < cols; i += 2) {
         const yRow = Math.floor(Math.abs(Math.sin(i * 1.7)) * rows)
         for (let k = 0; k < 5; k++) {
           const row = yRow - k
           if (row < 0 || row > rows) continue
-          const alpha = (1 - k / 5) * (isDark ? 0.16 : 0.12)
+          const alpha = (1 - k / 5) * a.still
           ctx.fillStyle =
             k === 0
               ? `rgba(${r}, ${g}, ${b}, ${alpha * 1.6})`
-              : isDark
-                ? `rgba(214, 211, 209, ${alpha})`
-                : `rgba(87, 83, 78, ${alpha})`
+              : `rgba(${isDark ? TRAIL_RGB.dark : TRAIL_RGB.light}, ${alpha})`
           const ch = GLYPHS[(i * 7 + k * 3) % GLYPHS.length]
           ctx.fillText(ch, i * CELL + CELL / 2, row * CELL + CELL / 2)
         }
@@ -132,6 +148,9 @@ export function HeroAsciiMatrix({ accent, theme }: HeroAsciiMatrixProps) {
       curB += (tb - curB) * 0.08
 
       const isDark = themeRef.current === 'dark'
+      const a = isDark ? ALPHA.dark : ALPHA.light
+      const trailRgb = isDark ? TRAIL_RGB.dark : TRAIL_RGB.light
+      const [ir, ig, ib] = inkFor([Math.round(curR), Math.round(curG), Math.round(curB)], isDark)
 
       // Clear cleanly and draw soft trails (avoids permanent dark muddy buildup in light mode)
       ctx.clearRect(0, 0, width, height)
@@ -157,17 +176,11 @@ export function HeroAsciiMatrix({ accent, theme }: HeroAsciiMatrixProps) {
           const ch = GLYPHS[seed % GLYPHS.length]
 
           if (t === 0) {
-            ctx.fillStyle = `rgba(${Math.round(curR)}, ${Math.round(curG)}, ${Math.round(curB)}, ${
-              isDark ? 0.42 : 0.34
-            })`
+            ctx.fillStyle = `rgba(${ir}, ${ig}, ${ib}, ${a.head})`
           } else if (t === 1) {
-            ctx.fillStyle = `rgba(${Math.round(curR)}, ${Math.round(curG)}, ${Math.round(curB)}, ${
-              (isDark ? 0.24 : 0.2) * fade
-            })`
+            ctx.fillStyle = `rgba(${ir}, ${ig}, ${ib}, ${a.near * fade})`
           } else {
-            ctx.fillStyle = isDark
-              ? `rgba(214, 211, 209, ${0.15 * fade})`
-              : `rgba(87, 83, 78, ${0.12 * fade})`
+            ctx.fillStyle = `rgba(${trailRgb}, ${a.trail * fade})`
           }
 
           ctx.fillText(ch, x, y)
