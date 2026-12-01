@@ -80,7 +80,6 @@ services:
       - api
     environment:
       SITE_ADDRESS: ${SITE_ADDRESS:-${DOMAIN}}
-      ACME_EMAIL: ${ACME_EMAIL:?set ACME_EMAIL in deploy/.env}
     ports:
       - "80:80"
       - "443:443"

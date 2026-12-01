@@ -4,9 +4,9 @@
 # Uses `git archive`, so only committed files are sent; deploy/.env stays on the server.
 set -euo pipefail
 target=${1:?usage: deploy/deploy.sh user@host [ssh-key]}
-key=${2:-$HOME/.ssh/id_ed25519_prod_rbx_fixe}
+key=${2:-$HOME/.ssh/id_ed25519_epitaph_deploy}
 dir=/opt/epitaph
-ssh_cmd=(ssh -i "$key" -o StrictHostKeyChecking=accept-new "$target")
+ssh_cmd=(ssh -i "$key" -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new "$target")
 
 cd "$(git rev-parse --show-toplevel)"
 rev=$(git rev-parse --short HEAD)

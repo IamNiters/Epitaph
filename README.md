@@ -303,7 +303,7 @@ Pages principales :
 
 Le dossier [`deploy/`](deploy/) contient la pile de production pour un serveur unique (Docker) : PostgreSQL, stockage S3 (SeaweedFS), l’API et Caddy, qui sert le front, relaie `/api` et obtient automatiquement le certificat HTTPS.
 
-Sur le serveur (une fois) : installer Docker, faire pointer le domaine vers son IP, puis créer `/opt/epitaph/.env` à partir de [`deploy/.env.example`](deploy/.env.example) avec des secrets générés par `openssl rand -hex 32`.
+Sur le serveur (une fois) : installer Docker (`docker.io`, `docker-compose-v2`, `docker-buildx`), créer `/opt/epitaph` appartenant à l’utilisateur de déploiement, faire pointer le domaine vers son IP, puis créer `/opt/epitaph/.env` à partir de [`deploy/.env.example`](deploy/.env.example) avec des secrets générés par `openssl rand -hex 32`.
 
 Depuis un poste de développement (Git Bash), chaque mise en production :
 
