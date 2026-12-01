@@ -3,7 +3,7 @@ use std::sync::Arc;
 use sqlx::PgPool;
 
 use crate::{
-    adapters::{ai::GenerationProvider, mailer::Mailer, storage::Storage},
+    adapters::{ai::GenerationProvider, llm::LanguageModel, mailer::Mailer, storage::Storage},
     config::Config,
     rate_limit::RateLimiter,
 };
@@ -16,6 +16,9 @@ pub struct AppState {
     pub ai: Arc<dyn GenerationProvider>,
     pub mailer: Arc<dyn Mailer>,
     pub auth_limiter: Arc<RateLimiter>,
+    /// Prompt assistant and Battle Prompt scoring; `None` disables them (503).
+    pub llm: Option<Arc<dyn LanguageModel>>,
+    pub llm_limiter: Arc<RateLimiter>,
     /// Used by the worker to download generation results.
     pub http: reqwest::Client,
 }

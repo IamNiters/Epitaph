@@ -51,6 +51,9 @@ Les tests d'intégration (`tests/api.rs`) jouent les parcours complets sur le vr
 | `KIE_API_KEY` | vide | Active la génération via KIE |
 | `KIE_API_BASE_URL` | `https://api.kie.ai` | |
 | `GENERATION_POLL_SECONDS` | `5` | Intervalle de suivi des générations |
+| `ANTHROPIC_API_KEY` | vide | Active l’assistant de prompt et le score des Battle Prompts (Claude) |
+| `LLM_MODEL` | `claude-opus-5-5` | Modèle de langage utilisé |
+| `LLM_RATE_LIMIT_PER_MINUTE` | `20` | Requêtes/min/IP vers le modèle de langage |
 | `RUST_LOG` | `epitaph_api=debug,tower_http=info,info` | Niveau de logs |
 
 ## Conventions
@@ -126,6 +129,8 @@ Les tests d'intégration (`tests/api.rs`) jouent les parcours complets sur le vr
 | POST | `/projects/{id}/media` | `multipart/form-data`, champ `file` | `201 Media` |
 | GET | `/media/{id}` | — | `200 Media` |
 | GET | `/media/{id}/content` | — | le fichier (bon `Content-Type`) |
+| GET | `/media` | — | `200 Media[]` (tous mes médias, 200 au plus) |
+| PATCH | `/media/{id}` | `{ isPublic }` | `200 Media` (propriétaire seulement) |
 | DELETE | `/media/{id}` | — | `204` |
 
 - Types acceptés : png, jpeg, webp, gif, avif, mp4, webm, mov.
@@ -202,6 +207,22 @@ Rôles d'organisation : `owner`, `admin` (gèrent membres et classes), `teacher`
 - `Assignment` = `{ id, classId, title, instructions, dueAt, submissionCount, mySubmittedAt, createdAt, updatedAt }`
 - `Submission` = `{ id, assignmentId, studentId, studentName, projectId, projectName, note, feedback, grade, submittedAt, reviewedAt }`. Un nouveau rendu remplace le précédent et efface la correction.
 - `Member` = `{ userId, email, displayName, role, joinedAt }`
+
+### GraphLabs : assistant, galeries de classe, Battle Prompt 🔒
+
+| Méthode | Route | Corps | Accès |
+|---|---|---|---|
+| GET / DELETE | `/chat/messages?projectId=` | — | mes messages (projet facultatif) |
+| POST ⏱ | `/chat/messages` | `{ content, projectId?, contextPrompt? }` | `201 { userMessage, assistantMessage }` ; `503` sans `ANTHROPIC_API_KEY` |
+| GET | `/classes/{id}/gallery` | — | membres de la classe |
+| GET / POST | `/classes/{id}/battles` | `{ mode: "guess_prompt" \| "brief_vote", title?, brief?, challengerAId?, challengerBId?, presetIndex? }` | membres de la classe |
+| POST ⏱ | `/battles/{id}/entries` | `{ prompt?, mediaId?, imageUrl? }` | membres (les deux duellistes s’ils sont désignés) |
+| PATCH | `/battles/{id}/status` | `{ status: "open" \| "voting" \| "finished" }` | enseignant·es et auteur·rice de la manche |
+| POST | `/battles/{id}/vote` | `{ entryId }` | membres, pas pour sa propre participation |
+
+- **Assistant de prompt** : chaque message est envoyé au modèle de langage avec les 12 derniers échanges et le prompt présent sur le canevas ; la réponse contient un conseil et un prompt prêt à l’emploi (`suggestedPrompt`). En cas d’échec, rien n’est enregistré.
+- **Score des duels** (« retrouver le prompt ») : le modèle compare le sens du prompt proposé au prompt de référence et renvoie un score de 0 à 100 avec un commentaire. Sans modèle, ou si l’appel échoue, la participation est enregistrée sans score et seul le vote de la classe compte.
+- **Confidentialité** : un média n’est visible des camarades que si l’élève a rendu publics **sa galerie** (`PATCH /auth/me { galleryPublic }`) **et ce média** (`PATCH /media/{id} { isPublic }`). Les deux sont privés par défaut.
 
 ### Liste d'attente (publique)
 

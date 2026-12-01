@@ -13,6 +13,7 @@ use axum::{
 use epitaph_api::{
     adapters::{
         ai::{GenerationProvider, GenerationRequest, ProviderError, TaskState},
+        llm::{LanguageModel, LlmRequest},
         mailer::Mailer,
     },
     build_state,
@@ -1195,4 +1196,258 @@ async fn documents_store_content_and_thumbnail(db: PgPool) {
             "blob {key} should be gone"
         );
     }
+}
+
+// --- GraphLabs: language model, Battle Prompt, class galleries -------------
+
+/// Scripted language model: returns `answers` in order and records requests.
+#[derive(Default)]
+struct FakeLlm {
+    answers: Mutex<Vec<String>>,
+    requests: Mutex<Vec<LlmRequest>>,
+}
+
+#[async_trait]
+impl LanguageModel for FakeLlm {
+    fn name(&self) -> &str {
+        "fake"
+    }
+    async fn complete(&self, req: LlmRequest) -> epitaph_api::error::AppResult<String> {
+        self.requests.lock().unwrap().push(req);
+        Ok(self.answers.lock().unwrap().remove(0))
+    }
+}
+
+async fn spawn_with_llm(db: PgPool, llm: Option<Arc<FakeLlm>>) -> TestApp {
+    let mut app = spawn_app(db, None, |_| {}).await;
+    app.state.llm = llm.map(|l| l as Arc<dyn LanguageModel>);
+    app.router = router(app.state.clone());
+    app
+}
+
+/// Teacher-owned class with the given students; returns the class id.
+async fn class_with(app: &TestApp, teacher: &str, students: &[&str]) -> String {
+    let org = id(&app
+        .post("/api/v1/organizations", teacher, json!({"name": "École"}))
+        .await
+        .json());
+    let class = app
+        .post(
+            &format!("/api/v1/organizations/{org}/classes"),
+            teacher,
+            json!({"name": "Atelier IA"}),
+        )
+        .await
+        .json();
+    let code = class["joinCode"].as_str().unwrap().to_owned();
+    for s in students {
+        let joined = app
+            .post("/api/v1/classes/join", s, json!({"joinCode": code}))
+            .await;
+        assert_eq!(joined.status, StatusCode::OK);
+    }
+    id(&class)
+}
+
+#[sqlx::test]
+async fn prompt_assistant_needs_a_language_model(db: PgPool) {
+    let app = spawn_with_llm(db, None).await;
+    let alice = app.signup("chat-none@example.com").await;
+    let res = app
+        .post(
+            "/api/v1/chat/messages",
+            &alice,
+            json!({"content": "Une affiche"}),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::SERVICE_UNAVAILABLE);
+    let history = app.get("/api/v1/chat/messages", &alice).await.json();
+    assert_eq!(
+        history.as_array().unwrap().len(),
+        0,
+        "nothing stored on failure"
+    );
+}
+
+#[sqlx::test]
+async fn prompt_assistant_answers_with_history(db: PgPool) {
+    let llm = Arc::new(FakeLlm::default());
+    llm.answers.lock().unwrap().extend([
+        json!({"reply": "Précisez la lumière.", "suggestedPrompt": "affiche, lumière dorée"})
+            .to_string(),
+        json!({"reply": "Bonjour !", "suggestedPrompt": ""}).to_string(),
+    ]);
+    let app = spawn_with_llm(db, Some(llm.clone())).await;
+    let alice = app.signup("chat@example.com").await;
+
+    let first = app
+        .post(
+            "/api/v1/chat/messages",
+            &alice,
+            json!({"content": "Une affiche", "contextPrompt": "affiche jazz"}),
+        )
+        .await;
+    assert_eq!(first.status, StatusCode::CREATED, "{:?}", first.json());
+    assert_eq!(
+        first.json()["assistantMessage"]["suggestedPrompt"],
+        "affiche, lumière dorée"
+    );
+
+    let second = app
+        .post("/api/v1/chat/messages", &alice, json!({"content": "Salut"}))
+        .await;
+    assert!(second.json()["assistantMessage"]["suggestedPrompt"].is_null());
+
+    {
+        let requests = llm.requests.lock().unwrap();
+        assert!(
+            requests[0].messages[0].1.contains("affiche jazz"),
+            "canvas prompt sent"
+        );
+        assert_eq!(requests[1].messages.len(), 3, "earlier turns sent back");
+        assert!(requests[1].json_schema.is_some());
+    }
+
+    let history = app.get("/api/v1/chat/messages", &alice).await.json();
+    assert_eq!(history.as_array().unwrap().len(), 4);
+}
+
+#[sqlx::test]
+async fn battle_scoring_and_permissions(db: PgPool) {
+    let llm = Arc::new(FakeLlm::default());
+    llm.answers
+        .lock()
+        .unwrap()
+        .push(json!({"score": 140, "feedback": "Lumière bien vue."}).to_string());
+    let app = spawn_with_llm(db, Some(llm)).await;
+    let teacher = app.signup("b-teacher@example.com").await;
+    let ana = app.signup("b-ana@example.com").await;
+    let ben = app.signup("b-ben@example.com").await;
+    let outsider = app.signup("b-out@example.com").await;
+    let class = class_with(&app, &teacher, &[&ana, &ben]).await;
+    let outsider_id = app.get("/api/v1/auth/me", &outsider).await.json()["id"].clone();
+
+    let bad = app
+        .post(
+            &format!("/api/v1/classes/{class}/battles"),
+            &ana,
+            json!({"mode": "guess_prompt", "challengerAId": outsider_id}),
+        )
+        .await;
+    assert_eq!(bad.status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    let battle = app
+        .post(
+            &format!("/api/v1/classes/{class}/battles"),
+            &ana,
+            json!({"mode": "guess_prompt", "presetIndex": 0}),
+        )
+        .await;
+    assert_eq!(battle.status, StatusCode::CREATED, "{:?}", battle.json());
+    let battle = id(&battle.json());
+
+    let entry = app
+        .post(
+            &format!("/api/v1/battles/{battle}/entries"),
+            &ben,
+            json!({"prompt": "cubes en verre pastel"}),
+        )
+        .await;
+    assert_eq!(entry.status, StatusCode::CREATED, "{:?}", entry.json());
+    let entries = entry.json()["entries"].clone();
+    assert_eq!(entries[0]["aiScore"], 100, "score clamped to 0..100");
+    assert_eq!(entries[0]["aiFeedback"], "Lumière bien vue.");
+
+    // Only the battle's creator or a teacher can change its status.
+    let status = |cookie: String, s: &'static str| {
+        let path = format!("/api/v1/battles/{battle}/status");
+        let app = &app;
+        async move {
+            app.call(
+                Method::PATCH,
+                &path,
+                Some(&cookie),
+                Some(json!({"status": s})),
+            )
+            .await
+            .status
+        }
+    };
+    assert_eq!(status(ben.clone(), "finished").await, StatusCode::FORBIDDEN);
+    assert_eq!(status(ana.clone(), "voting").await, StatusCode::OK);
+    assert_eq!(status(teacher.clone(), "finished").await, StatusCode::OK);
+}
+
+#[sqlx::test]
+async fn battle_entries_are_unscored_without_language_model(db: PgPool) {
+    let app = spawn_with_llm(db, None).await;
+    let teacher = app.signup("u-teacher@example.com").await;
+    let ana = app.signup("u-ana@example.com").await;
+    let class = class_with(&app, &teacher, &[&ana]).await;
+    let battle = id(&app
+        .post(
+            &format!("/api/v1/classes/{class}/battles"),
+            &teacher,
+            json!({"mode": "guess_prompt"}),
+        )
+        .await
+        .json());
+    let entry = app
+        .post(
+            &format!("/api/v1/battles/{battle}/entries"),
+            &ana,
+            json!({"prompt": "une ville la nuit"}),
+        )
+        .await;
+    assert_eq!(entry.status, StatusCode::CREATED);
+    assert!(entry.json()["entries"][0]["aiScore"].is_null());
+}
+
+#[sqlx::test]
+async fn class_galleries_are_private_by_default(db: PgPool) {
+    let app = spawn_app(db, None, |_| {}).await;
+    let teacher = app.signup("g-teacher@example.com").await;
+    let ana = app.signup("g-ana@example.com").await;
+    let ben = app.signup("g-ben@example.com").await;
+    let class = class_with(&app, &teacher, &[&ana, &ben]).await;
+
+    let project = app.project(&ana, "Affiches").await;
+    let media = id(&app.upload(&ana, &project, "image/png", PNG).await.json());
+    let content = format!("/api/v1/media/{media}/content");
+
+    assert_eq!(app.get(&content, &ben).await.status, StatusCode::NOT_FOUND);
+    let gallery = app
+        .get(&format!("/api/v1/classes/{class}/gallery"), &ben)
+        .await
+        .json();
+    let ana_gallery = gallery
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|g| g["displayName"] == "g-ana@example.com")
+        .unwrap()
+        .clone();
+    assert_eq!(ana_gallery["media"].as_array().unwrap().len(), 0);
+
+    // Publishing needs both the gallery and the item to be public.
+    let publish = app
+        .call(
+            Method::PATCH,
+            &format!("/api/v1/media/{media}"),
+            Some(&ana),
+            Some(json!({"isPublic": true})),
+        )
+        .await;
+    assert_eq!(publish.status, StatusCode::OK);
+    assert_eq!(app.get(&content, &ben).await.status, StatusCode::NOT_FOUND);
+    let open = app
+        .call(
+            Method::PATCH,
+            "/api/v1/auth/me",
+            Some(&ana),
+            Some(json!({"galleryPublic": true})),
+        )
+        .await;
+    assert_eq!(open.status, StatusCode::OK);
+    assert_eq!(app.get(&content, &ben).await.bytes, PNG);
 }

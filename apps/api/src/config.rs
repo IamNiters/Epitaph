@@ -29,6 +29,15 @@ pub struct KieConfig {
     pub base_url: String,
 }
 
+/// Language model (Claude Messages API) for the GraphLabs assistant and
+/// Battle Prompt scoring.
+#[derive(Clone, Debug)]
+pub struct LlmConfig {
+    pub api_key: String,
+    pub model: String,
+    pub base_url: String,
+}
+
 #[derive(Clone, Debug)]
 pub struct Config {
     pub app_env: AppEnv,
@@ -42,6 +51,9 @@ pub struct Config {
     pub storage: StorageConfig,
     pub max_upload_bytes: usize,
     pub kie: Option<KieConfig>,
+    pub llm: Option<LlmConfig>,
+    /// Requests per minute per IP on language-model endpoints.
+    pub llm_rate_limit_per_minute: u32,
     pub generation_poll_interval: Duration,
     pub auth_rate_limit_per_minute: u32,
     /// Behind a reverse proxy: take the client IP from the last
@@ -119,6 +131,15 @@ impl Config {
                 .to_owned(),
         });
 
+        let llm = var("ANTHROPIC_API_KEY").map(|api_key| LlmConfig {
+            api_key,
+            model: var("LLM_MODEL").unwrap_or_else(|| "claude-opus-5-5".into()),
+            base_url: var("ANTHROPIC_BASE_URL")
+                .unwrap_or_else(|| "https://api.anthropic.com".into())
+                .trim_end_matches('/')
+                .to_owned(),
+        });
+
         let max_upload_mb: usize = parse_or("MAX_UPLOAD_MB", 50)?;
 
         Ok(Self {
@@ -135,6 +156,8 @@ impl Config {
             storage,
             max_upload_bytes: max_upload_mb * 1024 * 1024,
             kie,
+            llm,
+            llm_rate_limit_per_minute: parse_or("LLM_RATE_LIMIT_PER_MINUTE", 20)?,
             generation_poll_interval: Duration::from_secs(parse_or("GENERATION_POLL_SECONDS", 5)?),
             auth_rate_limit_per_minute: parse_or("AUTH_RATE_LIMIT_PER_MINUTE", 10)?,
             trust_proxy: parse_or("TRUST_PROXY", false)?,
@@ -161,6 +184,8 @@ impl Config {
             storage: StorageConfig::Local { dir: storage_dir },
             max_upload_bytes: 5 * 1024 * 1024,
             kie: None,
+            llm: None,
+            llm_rate_limit_per_minute: 1000,
             generation_poll_interval: Duration::from_millis(50),
             auth_rate_limit_per_minute: 1000,
             trust_proxy: false,

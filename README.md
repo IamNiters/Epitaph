@@ -241,6 +241,7 @@ L’API (`apps/api`) est documentée route par route dans [apps/api/README.md](a
 - **Projets et médias** : projets par utilisateur, import d’images et de vidéos, stockage local ou compatible S3.
 - **Génération IA** : catalogue de modèles, création de jobs via l’adaptateur KIE, suivi en tâche de fond et copie des résultats dans les médias du projet. Sans `KIE_API_KEY`, la génération répond `503` (rien n’est simulé).
 - **Workflows GraphLabs** et **documents Layer** : enregistrés par projet.
+- **GraphLabs** : assistant de prompt et score des Battle Prompts par un modèle de langage (Claude, `ANTHROPIC_API_KEY`), galeries de classe privées par défaut.
 - **Espaces éducatifs** : organisations, classes avec code d’accès, devoirs, rendus et corrections ; un enseignant lit (sans modifier) les projets rendus dans sa classe.
 - **Liste d’attente** publique pour les appels à l’action de la landing.
 

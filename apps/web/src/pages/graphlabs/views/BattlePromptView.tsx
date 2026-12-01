@@ -283,7 +283,7 @@ export function BattlePromptView({
 
             <p className="text-xs text-stone-500 dark:text-stone-400">
               {createMode === 'guess_prompt'
-                ? 'Une image aléatoire est tirée : deux étudiants écrivent le prompt le plus proche. Un score IA indicatif s’affiche, puis la classe vote pour le gagnant.'
+                ? 'Une image aléatoire est tirée : deux étudiants écrivent le prompt le plus proche. Si un modèle de langage est configuré, il donne un score indicatif ; la classe vote ensuite pour le gagnant.'
                 : 'Un petit brief créatif est proposé (aléatoire ou personnalisé) : les participants déposent une image et la classe vote.'}
             </p>
 

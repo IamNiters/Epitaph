@@ -87,7 +87,7 @@ export function AiChatSidebar({
         projectId,
         role: 'assistant',
         content:
-          "J'ai structuré votre direction visuelle avec éclairage, focale et matières. Cliquez ci-dessous pour l'injecter directement dans votre nœud TEXT.",
+          'Démonstration : exemple de réponse préparé à l’avance, pas une vraie réponse de l’assistant. Connectez-vous pour discuter avec l’assistant de prompt.',
         suggestedPrompt: suggested,
         createdAt: now,
       }
@@ -104,6 +104,8 @@ export function AiChatSidebar({
       })
       setMessages((m) => [...m, res.userMessage, res.assistantMessage])
     } catch (err) {
+      // Nothing was stored: give the text back so it can be resent.
+      setInput(text)
       setError(err instanceof Error ? err.message : "Impossible d'envoyer le message.")
     } finally {
       setSending(false)

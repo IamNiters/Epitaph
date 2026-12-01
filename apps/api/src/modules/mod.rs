@@ -1,3 +1,4 @@
+pub mod assistant;
 pub mod battles;
 pub mod catalog;
 pub mod chat;
