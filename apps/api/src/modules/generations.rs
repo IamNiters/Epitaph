@@ -20,6 +20,12 @@ pub struct GenerationJob {
     pub status: String,
     pub error: Option<String>,
     pub provider: Option<String>,
+    /// Who paid: "user" | "organization" | "class" (None for older jobs).
+    pub billing_scope: Option<String>,
+    pub billing_scope_id: Option<Uuid>,
+    pub credits_estimated: f64,
+    /// Actual charge reported by the provider once the job succeeded.
+    pub credits_used: Option<f64>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -35,12 +41,17 @@ pub struct PendingJob {
     pub provider_task_id: String,
     pub attempts: i32,
     pub created_at: DateTime<Utc>,
+    /// Key that pays for the job; `None` once that key was deleted.
+    pub key_id: Option<Uuid>,
 }
 
-const COLUMNS: &str =
-    "id, project_id, kind, model, prompt, options, status, error, provider, created_at, updated_at";
+const COLUMNS: &str = "id, project_id, kind, model, prompt, options, status, error, provider,
+    billing_scope, billing_scope_id, credits_estimated, credits_used, created_at, updated_at";
 
 pub struct NewJob<'a> {
+    pub billing: crate::modules::billing::Scope,
+    pub key_id: Uuid,
+    pub credits_estimated: f64,
     pub owner: Uuid,
     pub project_id: Uuid,
     pub kind: &'a str,
@@ -50,11 +61,12 @@ pub struct NewJob<'a> {
     pub provider: &'a str,
 }
 
-pub async fn insert(db: &PgPool, job: NewJob<'_>) -> AppResult<Uuid> {
+pub async fn insert(db: impl sqlx::PgExecutor<'_>, job: NewJob<'_>) -> AppResult<Uuid> {
     let id = Uuid::new_v4();
     sqlx::query(
-        "INSERT INTO generation_jobs (id, owner_id, project_id, kind, model, prompt, options, provider)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+        "INSERT INTO generation_jobs (id, owner_id, project_id, kind, model, prompt, options, provider,
+            billing_scope, billing_scope_id, key_id, credits_estimated)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
     )
     .bind(id)
     .bind(job.owner)
@@ -64,6 +76,10 @@ pub async fn insert(db: &PgPool, job: NewJob<'_>) -> AppResult<Uuid> {
     .bind(job.prompt)
     .bind(job.options)
     .bind(job.provider)
+    .bind(job.billing.kind_str())
+    .bind(job.billing.id)
+    .bind(job.key_id)
+    .bind(job.credits_estimated)
     .execute(db)
     .await?;
     Ok(id)
@@ -100,12 +116,15 @@ pub async fn mark_failed(db: &PgPool, id: Uuid, error: &str) -> AppResult<()> {
     Ok(())
 }
 
-pub async fn mark_succeeded(db: &PgPool, id: Uuid) -> AppResult<()> {
+/// `credits`: the provider's actual charge, when it reports one.
+pub async fn mark_succeeded(db: &PgPool, id: Uuid, credits: Option<f64>) -> AppResult<()> {
     sqlx::query(
-        "UPDATE generation_jobs SET status = 'succeeded', error = NULL, next_poll_at = NULL, updated_at = now()
+        "UPDATE generation_jobs SET status = 'succeeded', error = NULL, next_poll_at = NULL,
+            credits_used = COALESCE($2, credits_used), updated_at = now()
          WHERE id = $1",
     )
     .bind(id)
+    .bind(credits)
     .execute(db)
     .await?;
     Ok(())
@@ -134,7 +153,7 @@ pub async fn claim_due(db: &PgPool, limit: i64) -> AppResult<Vec<PendingJob>> {
             WHERE status = 'running' AND provider_task_id IS NOT NULL AND next_poll_at <= now()
             ORDER BY next_poll_at LIMIT $1
             FOR UPDATE SKIP LOCKED)
-         RETURNING id, owner_id, project_id, kind, model, provider_task_id, attempts, created_at",
+         RETURNING id, owner_id, project_id, kind, model, provider_task_id, attempts, created_at, key_id",
     )
     .bind(limit)
     .fetch_all(db)

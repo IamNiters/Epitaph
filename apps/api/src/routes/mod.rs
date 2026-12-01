@@ -1,5 +1,6 @@
 mod auth;
 mod battles;
+mod billing;
 mod catalog;
 mod chat;
 mod documents;
@@ -90,6 +91,30 @@ pub fn router(state: AppState) -> Router {
             get(generations::list).post(generations::create),
         )
         .route("/generations/{id}", get(generations::get))
+        // Provider keys (bring your own KIE key) and budgets
+        .route("/billing/sources", get(billing::sources))
+        .route(
+            "/billing/keys/me",
+            get(billing::get_mine)
+                .put(billing::put_mine)
+                .delete(billing::delete_mine),
+        )
+        .route("/billing/keys/me/balance", get(billing::balance_mine))
+        .route(
+            "/billing/keys/{scope}/{id}",
+            get(billing::get_scoped)
+                .put(billing::put_scoped)
+                .delete(billing::delete_scoped),
+        )
+        .route(
+            "/billing/keys/{scope}/{id}/balance",
+            get(billing::balance_scoped),
+        )
+        .route("/billing/keys/{scope}/{id}/members", get(billing::members))
+        .route(
+            "/billing/keys/{scope}/{id}/members/{user_id}",
+            axum::routing::put(billing::set_member_limit),
+        )
         // AI Studio right-sidebar chat
         .route(
             "/chat/messages",

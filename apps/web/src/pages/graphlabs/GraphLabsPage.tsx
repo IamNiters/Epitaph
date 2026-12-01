@@ -255,9 +255,7 @@ function StatusPill({ catalog, error }: { catalog: { provider: string | null } |
     ? ['API hors ligne', 'bg-stone-400']
     : !catalog
       ? ['…', 'bg-stone-300']
-      : catalog.provider
-        ? ['Disponible', 'bg-emerald-400']
-        : ['Studio disponible · IA à configurer', 'bg-amber-400']
+      : ['Disponible · avec votre clé KIE', 'bg-emerald-400']
   return (
     <span className="hidden md:inline-flex items-center gap-2 px-3 py-1 rounded-full text-[11px] font-semibold text-stone-900 dark:text-stone-100 border border-black/10 dark:border-white/10 bg-[#C8B5F5]/40 dark:bg-[#C8B5F5]/15">
       <span className={`w-2 h-2 rounded-full ${dot}`} />

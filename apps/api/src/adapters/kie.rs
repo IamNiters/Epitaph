@@ -14,7 +14,6 @@ use crate::config::KieConfig;
 pub struct KieProvider {
     client: reqwest::Client,
     base_url: String,
-    api_key: String,
 }
 
 /// Every KIE response, including errors, uses this envelope (often with HTTP 200).
@@ -33,17 +32,23 @@ impl KieProvider {
                 .timeout(Duration::from_secs(30))
                 .build()?,
             base_url: config.base_url.clone(),
-            api_key: config.api_key.clone(),
         })
     }
 
-    async fn call(&self, request: reqwest::RequestBuilder) -> Result<Value, ProviderError> {
+    async fn call(
+        &self,
+        api_key: &str,
+        request: reqwest::RequestBuilder,
+    ) -> Result<Value, ProviderError> {
         let response = request
-            .bearer_auth(&self.api_key)
+            .bearer_auth(api_key)
             .send()
             .await
             .map_err(|e| ProviderError::Unavailable(format!("cannot reach KIE: {e}")))?;
         let http_status = response.status();
+        if http_status == reqwest::StatusCode::UNAUTHORIZED {
+            return Err(ProviderError::InvalidKey);
+        }
         let envelope: Envelope = response.json().await.map_err(|e| {
             ProviderError::Unavailable(format!("unexpected KIE response (HTTP {http_status}): {e}"))
         })?;
@@ -58,12 +63,7 @@ impl KieProvider {
                     Err(ProviderError::Rejected(envelope.msg))
                 }
             }
-            401 => {
-                tracing::error!("KIE rejected the API key (check KIE_API_KEY)");
-                Err(ProviderError::Unavailable(
-                    "provider authentication failed".into(),
-                ))
-            }
+            401 | 403 => Err(ProviderError::InvalidKey),
             code => Err(ProviderError::Unavailable(format!(
                 "KIE error {code}: {}",
                 envelope.msg
@@ -141,7 +141,10 @@ pub fn parse_record(data: &Value) -> TaskState {
                     reason: "provider reported success without any result".into(),
                 }
             } else {
-                TaskState::Succeeded { urls }
+                TaskState::Succeeded {
+                    urls,
+                    credits: data.get("creditsConsumed").and_then(Value::as_f64),
+                }
             }
         }
         "fail" => TaskState::Failed {
@@ -159,8 +162,8 @@ pub fn parse_record(data: &Value) -> TaskState {
 
 #[async_trait]
 impl GenerationProvider for KieProvider {
-    fn name(&self) -> Option<&'static str> {
-        Some("kie")
+    fn name(&self) -> &'static str {
+        "kie"
     }
 
     fn supports(&self, model_id: &str) -> bool {
@@ -172,12 +175,17 @@ impl GenerationProvider for KieProvider {
         .is_some()
     }
 
-    async fn submit(&self, request: &GenerationRequest) -> Result<String, ProviderError> {
+    async fn submit(
+        &self,
+        api_key: &str,
+        request: &GenerationRequest,
+    ) -> Result<String, ProviderError> {
         let body = task_body(request).ok_or_else(|| {
             ProviderError::Rejected(format!("unsupported model {}", request.model))
         })?;
         let data = self
             .call(
+                api_key,
                 self.client
                     .post(format!("{}/api/v1/jobs/createTask", self.base_url))
                     .json(&body),
@@ -189,15 +197,28 @@ impl GenerationProvider for KieProvider {
             .ok_or_else(|| ProviderError::Unavailable("KIE did not return a taskId".into()))
     }
 
-    async fn status(&self, task_id: &str) -> Result<TaskState, ProviderError> {
+    async fn status(&self, api_key: &str, task_id: &str) -> Result<TaskState, ProviderError> {
         let data = self
             .call(
+                api_key,
                 self.client
                     .get(format!("{}/api/v1/jobs/recordInfo", self.base_url))
                     .query(&[("taskId", task_id)]),
             )
             .await?;
         Ok(parse_record(&data))
+    }
+
+    async fn balance(&self, api_key: &str) -> Result<f64, ProviderError> {
+        let data = self
+            .call(
+                api_key,
+                self.client
+                    .get(format!("{}/api/v1/chat/credit", self.base_url)),
+            )
+            .await?;
+        data.as_f64()
+            .ok_or_else(|| ProviderError::Unavailable("KIE returned no credit balance".into()))
     }
 }
 
@@ -228,11 +249,12 @@ mod tests {
 
     #[test]
     fn parses_record_states() {
-        let ok =
-            json!({"state": "success", "resultJson": "{\"resultUrls\":[\"https://r/1.png\"]}"});
-        assert!(
-            matches!(parse_record(&ok), TaskState::Succeeded { urls } if urls == ["https://r/1.png"])
-        );
+        let ok = json!({"state": "success", "creditsConsumed": 5,
+            "resultJson": "{\"resultUrls\":[\"https://r/1.png\"]}"});
+        assert!(matches!(
+            parse_record(&ok),
+            TaskState::Succeeded { urls, credits: Some(c) } if urls == ["https://r/1.png"] && c == 5.0
+        ));
         let fail = json!({"state": "fail", "failMsg": "nsfw"});
         assert!(matches!(parse_record(&fail), TaskState::Failed { reason } if reason == "nsfw"));
         assert!(matches!(

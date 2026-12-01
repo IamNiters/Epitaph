@@ -6,6 +6,7 @@ use crate::{
     adapters::{ai::GenerationProvider, llm::LanguageModel, mailer::Mailer, storage::Storage},
     config::Config,
     rate_limit::RateLimiter,
+    secrets::SecretBox,
 };
 
 #[derive(Clone)]
@@ -19,6 +20,8 @@ pub struct AppState {
     /// Prompt assistant and Battle Prompt scoring; `None` disables them (503).
     pub llm: Option<Arc<dyn LanguageModel>>,
     pub llm_limiter: Arc<RateLimiter>,
+    /// Encrypts provider keys at rest; `None` when `SECRETS_KEY` is unset.
+    pub secrets: Option<SecretBox>,
     /// Used by the worker to download generation results.
     pub http: reqwest::Client,
 }

@@ -18,7 +18,7 @@ cargo run                   # migrations appliquées automatiquement au démarra
 L'API écoute sur `http://127.0.0.1:3000` ; `curl http://127.0.0.1:3000/health` indique l'état de la base, du stockage et du fournisseur IA.
 
 - **Stockage** : `STORAGE_BACKEND=local` (défaut, fichiers dans `./data/uploads`) ou `s3` (les variables `S3_*` de `.env.example` pointent déjà vers le service S3 local).
-- **Génération IA** : renseigner `KIE_API_KEY` (clé créée sur https://kie.ai/api-key). Sans clé, le catalogue indique `available: false` et la génération répond `503` — rien n'est simulé.
+- **Génération IA** : renseigner `SECRETS_KEY` (`openssl rand -base64 32`), puis ajouter une clé KIE (https://kie.ai/api-key) dans l'application : « Mon espace › Clés API et budgets ». Sans clé, la génération répond `503` — rien n'est simulé.
 - **Emails** : aucun transport n'est branché. En développement, le lien de réinitialisation de mot de passe est écrit dans les logs de l'API.
 
 Réinitialiser les données locales : `docker compose down -v`.
@@ -48,7 +48,7 @@ Les tests d'intégration (`tests/api.rs`) jouent les parcours complets sur le vr
 | `STORAGE_DIR` | `./data/uploads` | Dossier des médias (`local`) |
 | `S3_ENDPOINT`, `S3_BUCKET`, `S3_REGION`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | — | Stockage `s3` (AWS S3, R2, SeaweedFS…) |
 | `MAX_UPLOAD_MB` | `50` | Taille max d'un fichier importé |
-| `KIE_API_KEY` | vide | Active la génération via KIE |
+| `SECRETS_KEY` | vide | Clé AES-256 (base64, `openssl rand -base64 32`) qui chiffre les clés KIE enregistrées ; sans elle, ni clé ni génération |
 | `KIE_API_BASE_URL` | `https://api.kie.ai` | |
 | `GENERATION_POLL_SECONDS` | `5` | Intervalle de suivi des générations |
 | `ANTHROPIC_API_KEY` | vide | Active l’assistant de prompt et le score des Battle Prompts (Claude) |
@@ -223,6 +223,23 @@ Rôles d'organisation : `owner`, `admin` (gèrent membres et classes), `teacher`
 - **Assistant de prompt** : chaque message est envoyé au modèle de langage avec les 12 derniers échanges et le prompt présent sur le canevas ; la réponse contient un conseil et un prompt prêt à l’emploi (`suggestedPrompt`). En cas d’échec, rien n’est enregistré.
 - **Score des duels** (« retrouver le prompt ») : le modèle compare le sens du prompt proposé au prompt de référence et renvoie un score de 0 à 100 avec un commentaire. Sans modèle, ou si l’appel échoue, la participation est enregistrée sans score et seul le vote de la classe compte.
 - **Confidentialité** : un média n’est visible des camarades que si l’élève a rendu publics **sa galerie** (`PATCH /auth/me { galleryPublic }`) **et ce média** (`PATCH /media/{id} { isPublic }`). Les deux sont privés par défaut.
+
+### Clés API et budgets 🔒
+
+Les générations sont payées avec une clé KIE : celle de l’utilisateur, de l’une de ses classes ou de l’un de ses établissements. Le serveur n’a pas de clé propre. Une clé est vérifiée auprès de KIE avant d’être enregistrée, chiffrée (AES-256-GCM, `SECRETS_KEY`), et n’est jamais renvoyée : seul un indice (`••••1a2b`) l’est.
+
+| Méthode | Route | Corps | Accès |
+|---|---|---|---|
+| GET | `/billing/sources` | — | les sources de paiement utilisables et le reste du mois (`remaining`, `null` sans plafond) |
+| GET / PUT / DELETE | `/billing/keys/me` | `{ apiKey?, monthlyLimit? }` | la clé personnelle |
+| GET / PUT / DELETE | `/billing/keys/{organization\|class}/{id}` | `{ apiKey?, monthlyLimit?, memberMonthlyLimit? }` | owners/admins de l’établissement ; enseignant·es de la classe |
+| GET | `/billing/keys/…/balance` | — | solde du compte KIE (`{ credits }`) |
+| GET | `/billing/keys/{scope}/{id}/members` | — | dépenses du mois et budget de chaque membre |
+| PUT | `/billing/keys/{scope}/{id}/members/{userId}` | `{ monthlyLimit }` (`null` : budget par défaut) | budget individuel |
+
+- **Budgets** en crédits KIE par mois calendaire (UTC) : un plafond global pour la clé et, pour une classe ou un établissement, un plafond par membre (valeur par défaut + exceptions). Une génération est refusée en `402 budget_exceeded` si elle dépasserait l’un d’eux.
+- **Coût** : estimé avant l’envoi d’après la grille KIE (`creditsEstimate` dans le catalogue), puis remplacé par le coût réel renvoyé par KIE (`creditsConsumed`). Les générations échouées ne comptent pas.
+- **Génération** : `POST /generations` accepte `billing: { scope: "user" | "class" | "organization", scopeId? }` ; sans ce champ, la première source disponible paie. Sans aucune clé : `503`.
 
 ### Liste d'attente (publique)
 

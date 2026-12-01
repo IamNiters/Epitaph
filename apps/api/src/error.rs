@@ -29,6 +29,9 @@ pub enum AppError {
     RateLimited { retry_after_secs: u64 },
     #[error("{0}")]
     ServiceUnavailable(String),
+    /// A monthly credit budget would be exceeded.
+    #[error("{0}")]
+    BudgetExceeded(String),
     /// The AI provider refused or failed the request.
     #[error("{message}")]
     Provider { code: &'static str, message: String },
@@ -53,6 +56,7 @@ impl AppError {
             }
             Self::RateLimited { .. } => (StatusCode::TOO_MANY_REQUESTS, "rate_limited"),
             Self::ServiceUnavailable(_) => (StatusCode::SERVICE_UNAVAILABLE, "service_unavailable"),
+            Self::BudgetExceeded(_) => (StatusCode::PAYMENT_REQUIRED, "budget_exceeded"),
             Self::Provider { code, .. } => (StatusCode::BAD_GATEWAY, code),
             Self::Database(_) | Self::Internal(_) => {
                 (StatusCode::INTERNAL_SERVER_ERROR, "internal_error")

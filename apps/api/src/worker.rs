@@ -9,7 +9,7 @@ use uuid::Uuid;
 use crate::{
     adapters::ai::{ProviderError, TaskState},
     error::{AppError, AppResult},
-    modules::{generations, media, projects, sessions},
+    modules::{billing, generations, media, projects, sessions},
     state::AppState,
 };
 
@@ -60,14 +60,20 @@ async fn process(state: &AppState, job: generations::PendingJob) -> AppResult<()
             .await;
     }
 
-    match state.ai.status(&job.provider_task_id).await {
+    let api_key = match job_key(state, &job).await {
+        Ok(key) => key,
+        Err(reason) => return generations::mark_failed(&state.db, job.id, reason).await,
+    };
+    match state.ai.status(&api_key, &job.provider_task_id).await {
         Ok(TaskState::Pending) => {
             generations::schedule_next_poll(&state.db, job.id, backoff(state, job.attempts)).await
         }
         Ok(TaskState::Failed { reason }) => {
             generations::mark_failed(&state.db, job.id, &reason).await
         }
-        Ok(TaskState::Succeeded { urls }) => store_results(state, &job, &urls).await,
+        Ok(TaskState::Succeeded { urls, credits }) => {
+            store_results(state, &job, &urls, credits).await
+        }
         Err(ProviderError::NotFound) => {
             generations::mark_failed(&state.db, job.id, "the provider no longer knows this task")
                 .await
@@ -88,10 +94,29 @@ fn backoff(state: &AppState, attempts: i32) -> Duration {
     (base * factor).min(Duration::from_secs(30))
 }
 
+/// Decrypts the key paying for a job; the error is the reason to fail it.
+async fn job_key(state: &AppState, job: &generations::PendingJob) -> Result<String, &'static str> {
+    let secrets = state
+        .secrets
+        .as_ref()
+        .ok_or("SECRETS_KEY is not configured on the server")?;
+    let key_id = job
+        .key_id
+        .ok_or("the API key paying for this job was removed")?;
+    match billing::key_secret(&state.db, key_id).await {
+        Ok(Some((ciphertext, nonce))) => secrets
+            .open(&ciphertext, &nonce)
+            .map_err(|_| "the stored API key cannot be decrypted"),
+        Ok(None) => Err("the API key paying for this job was removed"),
+        Err(_) => Err("internal error while reading the API key"),
+    }
+}
+
 async fn store_results(
     state: &AppState,
     job: &generations::PendingJob,
     urls: &[String],
+    credits: Option<f64>,
 ) -> AppResult<()> {
     let Some(project_id) = job.project_id else {
         return generations::mark_failed(&state.db, job.id, "the project was deleted").await;
@@ -110,7 +135,7 @@ async fn store_results(
             .await;
     }
     projects::touch(&state.db, project_id).await?;
-    generations::mark_succeeded(&state.db, job.id).await
+    generations::mark_succeeded(&state.db, job.id, credits).await
 }
 
 async fn download(

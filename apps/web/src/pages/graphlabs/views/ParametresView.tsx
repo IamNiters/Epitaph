@@ -12,6 +12,7 @@ import {
 } from 'lucide-react'
 import type { UpdateProfilePayload } from '../../../api/client'
 import type { CatalogModel } from '../../../api/studio'
+import { ProviderKeysSettings } from '../../../components/settings/ProviderKeysSettings'
 
 export interface ModelPreferences {
   image: string
@@ -271,6 +272,9 @@ export function ParametresView({
           </label>
         </section>
       </form>
+      <section className="max-w-4xl mx-auto mt-10 pt-8 border-t border-stone-200/80 dark:border-white/10">
+        <ProviderKeysSettings />
+      </section>
     </div>
   )
 }

@@ -13,6 +13,7 @@ import {
   Sparkles,
   Sun,
 } from 'lucide-react'
+import { fetchSources, formatCredits, type PaymentSource } from '../../api/billing'
 import { isApiError, type UpdateProfilePayload, type User } from '../../api/client'
 import { listClasses, type Classroom } from '../../api/education'
 import {
@@ -218,7 +219,17 @@ function Studio({
   const workflowId = params.get('workflow')
 
   const [catalog, setCatalog] = useState<CatalogModel[]>([])
-  const [provider, setProvider] = useState<string | null>(null)
+  // Payment sources (own key, class keys, organization keys) and the one
+  // chosen for generations, remembered per user in this browser.
+  const [sources, setSources] = useState<PaymentSource[] | null>(null)
+  const payWithKey = `epitaph.graphlabs.payWith.${user.id}`
+  const [payWith, setPayWith] = useState<string | null>(() => {
+    try {
+      return localStorage.getItem(payWithKey)
+    } catch {
+      return null
+    }
+  })
   const [projects, setProjects] = useState<Project[]>([])
   const [workflows, setWorkflows] = useState<WorkflowSummary[]>([])
   const [allMedia, setAllMedia] = useState<Media[]>([])
@@ -275,10 +286,7 @@ function Studio({
   // Bootstrap catalog, projects, all user media, classes & active battle count.
   useEffect(() => {
     fetchCatalog()
-      .then((c) => {
-        setCatalog(c.models)
-        setProvider(c.provider)
-      })
+      .then((c) => setCatalog(c.models))
       .catch((e) => setError(errorMessage(e)))
 
     listAllMedia()
@@ -420,6 +428,29 @@ function Studio({
     setGraph((g) => (g ? updateNode(g, nodeId, patch) : g))
   }, [])
 
+  const refreshSources = useCallback(() => {
+    fetchSources()
+      .then(setSources)
+      .catch(() => setSources([]))
+  }, [])
+  useEffect(refreshSources, [refreshSources])
+
+  // Chosen source if still available; otherwise a class key, else the first.
+  const sourceId = (s: PaymentSource) => `${s.scope}:${s.scopeId}`
+  const activeSource =
+    sources?.find((s) => sourceId(s) === payWith) ??
+    sources?.find((s) => s.scope === 'class') ??
+    sources?.[0] ??
+    null
+  const choosePayWith = (id: string) => {
+    setPayWith(id)
+    try {
+      localStorage.setItem(payWithKey, id)
+    } catch {
+      // Storage unavailable: the choice lasts for this visit
+    }
+  }
+
   // Generation
   const run = useCallback(
     async (nodeId: string) => {
@@ -438,7 +469,9 @@ function Studio({
           prompt: prompt.trim(),
           projectId,
           options: node.data.options,
+          billing: activeSource ? { scope: activeSource.scope, scopeId: activeSource.scopeId } : undefined,
         })
+        refreshSources()
         patchNode(nodeId, (n) =>
           n.type === 'generate'
             ? { ...n, data: { ...n.data, jobId: job.id, status: job.status, error: job.error } }
@@ -452,7 +485,7 @@ function Studio({
         )
       }
     },
-    [projectId, patchNode],
+    [projectId, patchNode, activeSource, refreshSources],
   )
 
   const runnable = (g: Graph) =>
@@ -698,13 +731,31 @@ function Studio({
           <div className="flex items-center gap-2 shrink-0">
             {activeSection === 'studio' && (
               <>
-                {provider === null && catalog.length > 0 && (
-                  <span
-                    className="hidden xl:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium text-stone-600 dark:text-stone-300 bg-stone-100 dark:bg-white/[0.06] border border-stone-200 dark:border-white/10"
-                    title="Renseignez KIE_API_KEY côté API pour activer la génération"
+                {sources && sources.length === 0 && (
+                  <Link
+                    to="/espace/parametres"
+                    className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium text-stone-600 dark:text-stone-300 bg-stone-100 dark:bg-white/[0.06] border border-stone-200 dark:border-white/10 hover:bg-stone-200/70"
+                    title="Ajoutez votre clé API KIE pour générer"
                   >
-                    <CloudOff size={12} /> Mode local
-                  </span>
+                    <CloudOff size={12} /> Aucune clé API
+                  </Link>
+                )}
+                {sources && sources.length > 0 && activeSource && (
+                  <label className="hidden md:inline-flex items-center gap-1.5 text-[11px] text-stone-500 dark:text-stone-400">
+                    Payer avec
+                    <select
+                      value={sourceId(activeSource)}
+                      onChange={(e) => choosePayWith(e.target.value)}
+                      className="rounded-full border border-stone-200 dark:border-white/10 bg-white/80 dark:bg-white/[0.06] px-2.5 py-1 text-[11px] font-medium text-stone-800 dark:text-stone-100 outline-none"
+                    >
+                      {sources.map((s) => (
+                        <option key={sourceId(s)} value={sourceId(s)}>
+                          {s.scope === 'user' ? 'Ma clé' : s.name}
+                          {s.remaining === null ? '' : ` · ${formatCredits(s.remaining)} crédits`}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
                 )}
                 <button
                   type="button"
