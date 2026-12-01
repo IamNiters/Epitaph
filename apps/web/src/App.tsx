@@ -7,7 +7,6 @@ import { LandingPage } from './pages/LandingPage'
 import { ResetPasswordPage } from './pages/ResetPasswordPage'
 import { WorkspacePage } from './pages/WorkspacePage'
 
-const LayerPage = lazy(() => import('./pages/LayerPage').then(({ LayerPage }) => ({ default: LayerPage })))
 const GraphLabsPage = lazy(() => import('./pages/graphlabs/GraphLabsPage').then(({ GraphLabsPage }) => ({ default: GraphLabsPage })))
 const GraphLabsStudio = lazy(() => import('./pages/graphlabs/GraphLabsStudio').then(({ GraphLabsStudio }) => ({ default: GraphLabsStudio })))
 const LayerStudio = lazy(() => import('./pages/layer-studio/LayerStudio').then(({ LayerStudio }) => ({ default: LayerStudio })))
@@ -32,7 +31,7 @@ export function App() {
           <Route path="/apps/graphlabs" element={<Suspense fallback={<p role="status">Chargement de GraphLabs…</p>}><GraphLabsPage /></Suspense>} />
           <Route path="/apps/graphlabs/studio" element={<Suspense fallback={<p role="status">Chargement du studio GraphLabs…</p>}><GraphLabsStudio /></Suspense>} />
           <Route path="/apps/layer/studio" element={<Suspense fallback={<p role="status">Chargement de l’éditeur Layer…</p>}><LayerStudio /></Suspense>} />
-          <Route path="/apps/layer" element={<Suspense fallback={<p role="status">Chargement de Layer…</p>}><LayerPage /></Suspense>} />
+          <Route path="/apps/layer" element={<Suspense fallback={<p role="status">Chargement de l’éditeur Layer…</p>}><LayerStudio /></Suspense>} />
           <Route
             path="/apps/forma"
             element={

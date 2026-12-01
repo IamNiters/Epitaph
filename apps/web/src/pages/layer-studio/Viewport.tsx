@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
-import { Check, X } from 'lucide-react'
+import { Check, Grid3x3, Maximize2, Minus, Plus, Ruler, X } from 'lucide-react'
 import type { Editor } from './editor'
 import { ctx2d } from './model'
 import { boxCorners, composite } from './render'
 import { drawAnts } from './selection'
+import { RulersOverlay } from './studioPanels'
 import { beginTool, transformCursor, transformGrab, type PointerInfo, type ToolSession } from './tools'
 
 interface ViewportProps {
@@ -12,11 +13,30 @@ interface ViewportProps {
   onDropFiles: (files: File[]) => void
   /** Space bar held: temporary hand tool. */
   spaceHeld: boolean
+  showRulers: boolean
+  showGrid: boolean
+  compareOriginal: boolean
+  onToggleRulers: () => void
+  onToggleGrid: () => void
+  onZoom: (factor: number) => void
+  onFit: (actualPixels?: boolean) => void
 }
 
 const PAINT_TOOLS = new Set(['brush', 'pencil', 'eraser'])
 
-export function Viewport({ editor: e, revision, onDropFiles, spaceHeld }: ViewportProps) {
+export function Viewport({
+  editor: e,
+  revision,
+  onDropFiles,
+  spaceHeld,
+  showRulers,
+  showGrid,
+  compareOriginal,
+  onToggleRulers,
+  onToggleGrid,
+  onZoom,
+  onFit,
+}: ViewportProps) {
   const wrapRef = useRef<HTMLDivElement>(null)
   const docCanvas = useRef<HTMLCanvasElement>(null)
   const antsCanvas = useRef<HTMLCanvasElement>(null)
@@ -25,6 +45,7 @@ export function Viewport({ editor: e, revision, onDropFiles, spaceHeld }: Viewpo
   const pointer = useRef<{ sx: number; sy: number } | null>(null)
   const [cursor, setCursor] = useState('default')
   const [dragOver, setDragOver] = useState(false)
+  const [vpSize, setVpSize] = useState({ w: 0, h: 0 })
   const fitted = useRef('')
 
   const toInfo = useCallback(
@@ -65,6 +86,32 @@ export function Viewport({ editor: e, revision, onDropFiles, spaceHeld }: Viewpo
     c.clearRect(0, 0, w, h)
     const { zoom, x: vx, y: vy } = e.view
     const S = (x: number, y: number): [number, number] => [x * zoom + vx, y * zoom + vy]
+
+    // Optional composition grid over document bounds.
+    if (showGrid) {
+      const [dx1, dy1] = S(0, 0)
+      const [dx2, dy2] = S(e.doc.width, e.doc.height)
+      const step = zoom >= 3 ? 16 : zoom >= 1 ? 64 : zoom >= 0.45 ? 128 : 256
+      c.save()
+      c.beginPath()
+      c.rect(dx1, dy1, dx2 - dx1, dy2 - dy1)
+      c.clip()
+      c.lineWidth = 1
+      c.strokeStyle = 'rgba(255, 130, 101, 0.28)'
+      c.beginPath()
+      for (let gx = step; gx < e.doc.width; gx += step) {
+        const sx = Math.round(gx * zoom + vx) + 0.5
+        c.moveTo(sx, dy1)
+        c.lineTo(sx, dy2)
+      }
+      for (let gy = step; gy < e.doc.height; gy += step) {
+        const sy = Math.round(gy * zoom + vy) + 0.5
+        c.moveTo(dx1, sy)
+        c.lineTo(dx2, sy)
+      }
+      c.stroke()
+      c.restore()
+    }
     const dashed = (draw: () => void) => {
       c.lineWidth = 1
       c.setLineDash([])
@@ -176,13 +223,15 @@ export function Viewport({ editor: e, revision, onDropFiles, spaceHeld }: Viewpo
         c.stroke()
       }
     }
-  }, [e, spaceHeld])
+  }, [e, spaceHeld, showGrid])
 
   // Composite + overlay on every editor render request.
   useEffect(() => {
     e.onRender = () => {
       if (docCanvas.current) {
-        composite(docCanvas.current, e.doc, { preview: e.preview, transform: e.transform })
+        const renderDoc =
+          compareOriginal && e.doc.layers.length > 0 ? { ...e.doc, layers: [{ ...e.doc.layers[0], visible: true, opacity: 1 }] } : e.doc
+        composite(docCanvas.current, renderDoc, compareOriginal ? undefined : { preview: e.preview, transform: e.transform })
       }
       drawOverlay()
     }
@@ -190,7 +239,7 @@ export function Viewport({ editor: e, revision, onDropFiles, spaceHeld }: Viewpo
     return () => {
       e.onRender = null
     }
-  }, [e, drawOverlay])
+  }, [e, drawOverlay, compareOriginal])
 
   // Marching ants.
   useEffect(() => {
@@ -225,7 +274,12 @@ export function Viewport({ editor: e, revision, onDropFiles, spaceHeld }: Viewpo
   useEffect(() => {
     const wrap = wrapRef.current
     if (!wrap) return
-    const ro = new ResizeObserver(() => drawOverlay())
+    const syncSize = () => {
+      setVpSize({ w: wrap.clientWidth, h: wrap.clientHeight })
+      drawOverlay()
+    }
+    syncSize()
+    const ro = new ResizeObserver(syncSize)
     ro.observe(wrap)
     return () => ro.disconnect()
   }, [drawOverlay])
@@ -356,6 +410,46 @@ export function Viewport({ editor: e, revision, onDropFiles, spaceHeld }: Viewpo
         <canvas ref={antsCanvas} width={e.doc.width} height={e.doc.height} style={{ imageRendering: 'pixelated' }} />
       </div>
       <canvas ref={overlayRef} className="ls-overlay" />
+      {showRulers && <RulersOverlay editor={e} width={vpSize.w} height={vpSize.h} revision={revision} />}
+
+      {compareOriginal && <div className="ls-compare-badge">Aperçu calque d’origine</div>}
+
+      {/* Floating bottom-left Canvas Zoom & Guides HUD */}
+      <div className="ls-canvas-hud" data-rulers={showRulers} onPointerDown={(ev) => ev.stopPropagation()}>
+        <button type="button" className="ls-hud-btn" title="Zoom arrière (Ctrl+-)" aria-label="Zoom arrière" onClick={() => onZoom(0.8)}>
+          <Minus size={13} />
+        </button>
+        <button type="button" className="ls-hud-btn" title="Pixels réels 100 % (Ctrl+1)" onClick={() => onFit(true)}>
+          {Math.round(e.view.zoom * 100)}%
+        </button>
+        <button type="button" className="ls-hud-btn" title="Zoom avant (Ctrl++)" aria-label="Zoom avant" onClick={() => onZoom(1.25)}>
+          <Plus size={13} />
+        </button>
+        <span className="ls-hud-sep" />
+        <button type="button" className="ls-hud-btn" title="Ajuster à l’écran (Ctrl+0)" aria-label="Ajuster à l’écran" onClick={() => onFit(false)}>
+          <Maximize2 size={12} />
+        </button>
+        <button
+          type="button"
+          className="ls-hud-btn"
+          aria-pressed={showRulers}
+          title="Règles (Ctrl+R)"
+          aria-label="Afficher ou masquer les règles"
+          onClick={onToggleRulers}
+        >
+          <Ruler size={12} />
+        </button>
+        <button
+          type="button"
+          className="ls-hud-btn"
+          aria-pressed={showGrid}
+          title="Grille de composition"
+          aria-label="Afficher ou masquer la grille"
+          onClick={onToggleGrid}
+        >
+          <Grid3x3 size={12} />
+        </button>
+      </div>
 
       {e.transform?.handles && (
         <div className="ls-transformbar" onPointerDown={(ev) => ev.stopPropagation()}>

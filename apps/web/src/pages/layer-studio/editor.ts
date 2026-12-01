@@ -63,6 +63,19 @@ export interface SaveTarget {
   projectId: string
 }
 
+export type FilterKind = 'blur' | 'sharpen' | 'vignette' | 'grain' | 'invert' | 'sepia' | 'grayscale' | 'posterize'
+
+const FILTER_LABELS: Record<FilterKind, string> = {
+  blur: 'Flou gaussien',
+  sharpen: 'Netteté',
+  vignette: 'Vignette',
+  grain: 'Grain argentique',
+  invert: 'Négatif',
+  sepia: 'Sépia',
+  grayscale: 'Niveaux de gris',
+  posterize: 'Postériser',
+}
+
 export class Editor {
   doc: DocState = { width: 1200, height: 800, layers: [] }
   activeId: string | null = null
@@ -582,6 +595,154 @@ export class Editor {
     } else {
       this.applyToTarget('Effacer', src, 'erase', 1, sel.bounds(this.selection))
     }
+  }
+
+  /** Applies a destructive raster filter to the active raster layer (respecting any active selection). */
+  applyFilter(kind: FilterKind, amount = 50) {
+    const layer = this.active
+    if (!layer) {
+      this.toast('Aucun calque actif.', 'error')
+      return
+    }
+    if (layer.locked) {
+      this.toast('Le calque est verrouillé.', 'error')
+      return
+    }
+    if (layer.kind !== 'raster') {
+      this.toast('Pixellisez ce calque avant d’appliquer un filtre.', 'error')
+      return
+    }
+    if (!layer.visible) {
+      this.toast('Le calque est masqué.', 'error')
+      return
+    }
+
+    const strength = clamp(amount, 0, 100) / 100
+    const canvas = layer.canvas
+    const w = canvas.width
+    const h = canvas.height
+    if (w < 1 || h < 1) return
+
+    const filtered = createCanvas(w, h)
+    const fc = ctx2d(filtered)
+
+    if (kind === 'blur') {
+      const radius = Math.max(0.5, (amount / 100) * 24)
+      fc.filter = `blur(${radius.toFixed(1)}px)`
+      fc.drawImage(canvas, 0, 0)
+      fc.filter = 'none'
+    } else if (kind === 'vignette') {
+      fc.drawImage(canvas, 0, 0)
+      const cx = w / 2
+      const cy = h / 2
+      const outer = Math.hypot(cx, cy)
+      const inner = outer * (0.25 + (1 - strength) * 0.45)
+      const grad = fc.createRadialGradient(cx, cy, inner, cx, cy, outer)
+      grad.addColorStop(0, 'rgba(0,0,0,0)')
+      grad.addColorStop(1, `rgba(0,0,0,${(0.15 + strength * 0.78).toFixed(3)})`)
+      fc.globalCompositeOperation = 'source-atop'
+      fc.fillStyle = grad
+      fc.fillRect(0, 0, w, h)
+      fc.globalCompositeOperation = 'source-over'
+    } else {
+      fc.drawImage(canvas, 0, 0)
+      const img = fc.getImageData(0, 0, w, h)
+      const d = img.data
+
+      if (kind === 'sharpen') {
+        const src = new Uint8ClampedArray(d)
+        const k = strength * 1.6
+        for (let y = 1; y < h - 1; y++) {
+          for (let x = 1; x < w - 1; x++) {
+            const idx = (y * w + x) * 4
+            if (src[idx + 3] === 0) continue
+            for (let ch = 0; ch < 3; ch++) {
+              const center = src[idx + ch]
+              const neighbors =
+                src[((y - 1) * w + x) * 4 + ch] +
+                src[((y + 1) * w + x) * 4 + ch] +
+                src[(y * w + x - 1) * 4 + ch] +
+                src[(y * w + x + 1) * 4 + ch]
+              const lap = 4 * center - neighbors
+              d[idx + ch] = clamp(Math.round(center + k * lap), 0, 255)
+            }
+          }
+        }
+      } else if (kind === 'grain') {
+        const amp = strength * 90
+        for (let i = 0; i < d.length; i += 4) {
+          if (d[i + 3] === 0) continue
+          const n = (Math.random() - 0.5) * amp
+          d[i] = clamp(Math.round(d[i] + n), 0, 255)
+          d[i + 1] = clamp(Math.round(d[i + 1] + n), 0, 255)
+          d[i + 2] = clamp(Math.round(d[i + 2] + n), 0, 255)
+        }
+      } else if (kind === 'invert') {
+        for (let i = 0; i < d.length; i += 4) {
+          if (d[i + 3] === 0) continue
+          d[i] = Math.round(d[i] + (255 - 2 * d[i]) * strength)
+          d[i + 1] = Math.round(d[i + 1] + (255 - 2 * d[i + 1]) * strength)
+          d[i + 2] = Math.round(d[i + 2] + (255 - 2 * d[i + 2]) * strength)
+        }
+      } else if (kind === 'sepia') {
+        for (let i = 0; i < d.length; i += 4) {
+          if (d[i + 3] === 0) continue
+          const r = d[i]
+          const g = d[i + 1]
+          const b = d[i + 2]
+          const sr = Math.min(255, 0.393 * r + 0.769 * g + 0.189 * b)
+          const sg = Math.min(255, 0.349 * r + 0.686 * g + 0.168 * b)
+          const sb = Math.min(255, 0.272 * r + 0.534 * g + 0.131 * b)
+          d[i] = Math.round(r + (sr - r) * strength)
+          d[i + 1] = Math.round(g + (sg - g) * strength)
+          d[i + 2] = Math.round(b + (sb - b) * strength)
+        }
+      } else if (kind === 'grayscale') {
+        for (let i = 0; i < d.length; i += 4) {
+          if (d[i + 3] === 0) continue
+          const lum = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]
+          d[i] = Math.round(d[i] + (lum - d[i]) * strength)
+          d[i + 1] = Math.round(d[i + 1] + (lum - d[i + 1]) * strength)
+          d[i + 2] = Math.round(d[i + 2] + (lum - d[i + 2]) * strength)
+        }
+      } else if (kind === 'posterize') {
+        const levels = Math.max(2, Math.round(14 - strength * 11))
+        const step = 255 / (levels - 1)
+        for (let i = 0; i < d.length; i += 4) {
+          if (d[i + 3] === 0) continue
+          d[i] = Math.round(Math.round(d[i] / step) * step)
+          d[i + 1] = Math.round(Math.round(d[i + 1] / step) * step)
+          d[i + 2] = Math.round(Math.round(d[i + 2] / step) * step)
+        }
+      }
+      fc.putImageData(img, 0, 0)
+    }
+
+    const selectionBounds = this.selection ? sel.bounds(this.selection) : null
+    const localRect = selectionBounds
+      ? { x: selectionBounds.x - layer.x, y: selectionBounds.y - layer.y, w: selectionBounds.w, h: selectionBounds.h }
+      : null
+
+    const label = `Filtre : ${FILTER_LABELS[kind]}`
+    this.editPixels(label, canvas, localRect, () => {
+      const c = ctx2d(canvas)
+      if (this.selection) {
+        const clipped = cloneCanvas(filtered)
+        const cc = ctx2d(clipped)
+        cc.globalCompositeOperation = 'destination-in'
+        cc.drawImage(this.selection, -layer.x, -layer.y)
+        c.save()
+        c.globalCompositeOperation = 'destination-out'
+        c.drawImage(this.selection, -layer.x, -layer.y)
+        c.globalCompositeOperation = 'source-over'
+        c.drawImage(clipped, 0, 0)
+        c.restore()
+      } else {
+        c.clearRect(0, 0, w, h)
+        c.drawImage(filtered, 0, 0)
+      }
+    })
+    this.toast(`${FILTER_LABELS[kind]} appliqué.`)
   }
 
   copy() {

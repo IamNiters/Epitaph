@@ -16,9 +16,12 @@ export interface UiActions {
   fitView(actualPixels?: boolean): void
   zoom(factor: number): void
   palette(): void
+  toggleRulers(): void
+  toggleGrid(): void
+  openFiltersPanel(): void
 }
 
-export type Menu = 'Fichier' | 'Édition' | 'Image' | 'Calque' | 'Sélection' | 'Affichage'
+export type Menu = 'Fichier' | 'Édition' | 'Image' | 'Calque' | 'Sélection' | 'Filtre' | 'Affichage'
 
 export interface Command {
   id: string
@@ -32,7 +35,7 @@ export interface Command {
   enabled?: () => boolean
 }
 
-export const MENUS: Menu[] = ['Fichier', 'Édition', 'Image', 'Calque', 'Sélection', 'Affichage']
+export const MENUS: Menu[] = ['Fichier', 'Édition', 'Image', 'Calque', 'Sélection', 'Filtre', 'Affichage']
 
 export function buildCommands(e: Editor, ui: UiActions): Command[] {
   const hasLayer = () => Boolean(e.active)
@@ -101,11 +104,24 @@ export function buildCommands(e: Editor, ui: UiActions): Command[] {
     { id: 'select.invert', label: 'Intervertir', menu: 'Sélection', shortcut: 'Ctrl+Shift+I', run: () => e.invertSelection() },
     { id: 'select.layer', label: 'Sélectionner les pixels du calque', menu: 'Sélection', group: 1, run: () => e.activeId && e.selectLayerPixels(e.activeId), enabled: () => hasLayer() && e.active?.kind !== 'adjustment' },
 
+    // Filtre
+    { id: 'filter.gallery', label: 'Galerie de filtres…', menu: 'Filtre', run: ui.openFiltersPanel },
+    { id: 'filter.blur', label: 'Flou gaussien', menu: 'Filtre', group: 1, run: () => e.applyFilter('blur', 35), enabled: isPixelLayer },
+    { id: 'filter.sharpen', label: 'Netteté', menu: 'Filtre', run: () => e.applyFilter('sharpen', 50), enabled: isPixelLayer },
+    { id: 'filter.vignette', label: 'Vignette', menu: 'Filtre', group: 2, run: () => e.applyFilter('vignette', 55), enabled: isPixelLayer },
+    { id: 'filter.grain', label: 'Grain argentique', menu: 'Filtre', run: () => e.applyFilter('grain', 35), enabled: isPixelLayer },
+    { id: 'filter.sepia', label: 'Sépia', menu: 'Filtre', group: 3, run: () => e.applyFilter('sepia', 85), enabled: isPixelLayer },
+    { id: 'filter.grayscale', label: 'Niveaux de gris', menu: 'Filtre', run: () => e.applyFilter('grayscale', 100), enabled: isPixelLayer },
+    { id: 'filter.invert', label: 'Négatif (inverser)', menu: 'Filtre', run: () => e.applyFilter('invert', 100), enabled: isPixelLayer },
+    { id: 'filter.posterize', label: 'Postériser', menu: 'Filtre', run: () => e.applyFilter('posterize', 65), enabled: isPixelLayer },
+
     // Affichage
     { id: 'view.zoomIn', label: 'Zoom avant', menu: 'Affichage', shortcut: 'Ctrl++', run: () => ui.zoom(1.25) },
     { id: 'view.zoomOut', label: 'Zoom arrière', menu: 'Affichage', shortcut: 'Ctrl+-', run: () => ui.zoom(0.8) },
     { id: 'view.fit', label: 'Ajuster à l’écran', menu: 'Affichage', shortcut: 'Ctrl+0', run: () => ui.fitView() },
     { id: 'view.actual', label: 'Pixels réels (100 %)', menu: 'Affichage', shortcut: 'Ctrl+1', run: () => ui.fitView(true) },
+    { id: 'view.rulers', label: 'Afficher / masquer les règles', menu: 'Affichage', group: 1, shortcut: 'Ctrl+R', run: ui.toggleRulers },
+    { id: 'view.grid', label: 'Afficher / masquer la grille', menu: 'Affichage', run: ui.toggleGrid },
   ]
 }
 

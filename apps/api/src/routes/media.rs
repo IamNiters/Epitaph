@@ -31,7 +31,9 @@ pub async fn class_gallery(
     Path(class_id): Path<Uuid>,
 ) -> AppResult<Json<Vec<media::ClassmateGallery>>> {
     education::require_class_member(&state.db, class_id, auth.id).await?;
-    Ok(Json(media::list_class_galleries(&state.db, class_id).await?))
+    Ok(Json(
+        media::list_class_galleries(&state.db, class_id).await?,
+    ))
 }
 
 #[derive(Deserialize)]

@@ -1,7 +1,9 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   ArrowLeftRight,
   Brush,
+  ChevronsLeft,
+  ChevronsRight,
   Circle,
   Copy,
   Crop,
@@ -63,46 +65,67 @@ const TOOLS: { id: ToolId; label: string; key: string; icon: typeof Brush }[][] 
   ],
 ]
 
+const MULTI_KEY_TOOLS = new Set<ToolId>(['marquee-rect', 'marquee-ellipse', 'brush', 'pencil', 'bucket', 'gradient', 'shape-rect', 'shape-ellipse'])
+
 export const TOOL_LABEL: Record<ToolId, string> = Object.fromEntries(TOOLS.flat().map((t) => [t.id, t.label])) as Record<ToolId, string>
+const TOOL_ICON: Record<ToolId, typeof Brush> = Object.fromEntries(TOOLS.flat().map((t) => [t.id, t.icon])) as Record<ToolId, typeof Brush>
 
 export function ToolColumn({ editor: e }: { editor: Editor }) {
+  const [cols, setCols] = useState<1 | 2>(1)
+
   return (
-    <nav className="ls-tools" aria-label="Outils">
+    <nav className="ls-tools" data-cols={cols} aria-label="Outils">
+      <div className="ls-tools-head">
+        <button
+          type="button"
+          className="ls-tools-toggle"
+          title={cols === 1 ? 'Passer en barre 2 colonnes (mode Photoshop)' : 'Passer en barre 1 colonne'}
+          aria-label={cols === 1 ? 'Afficher les outils sur deux colonnes' : 'Afficher les outils sur une colonne'}
+          onClick={() => setCols(cols === 1 ? 2 : 1)}
+        >
+          {cols === 1 ? <ChevronsRight size={13} /> : <ChevronsLeft size={13} />}
+        </button>
+      </div>
       {TOOLS.map((group, gi) => (
         <div key={gi} style={{ display: 'contents' }}>
           {gi > 0 && <hr />}
-          {group.map(({ id, label, key, icon: Icon }) => (
-            <button
-              key={id}
-              type="button"
-              className="ls-tool"
-              title={`${label} (${key})`}
-              aria-label={label}
-              aria-pressed={e.tool === id}
-              onClick={() => e.setTool(id)}
-            >
-              <Icon size={16} />
-            </button>
-          ))}
+          <div className="ls-tool-group">
+            {group.map(({ id, label, key, icon: Icon }) => (
+              <button
+                key={id}
+                type="button"
+                className="ls-tool"
+                title={`${label} (${key})`}
+                aria-label={label}
+                aria-pressed={e.tool === id}
+                onClick={() => e.setTool(id)}
+              >
+                <Icon size={16} />
+                {MULTI_KEY_TOOLS.has(id) && <span className="ls-tool-dot" aria-hidden="true" />}
+              </button>
+            ))}
+          </div>
         </div>
       ))}
-      <div className="ls-swatches" title="Couleurs de premier plan / d’arrière-plan (X : inverser, D : par défaut)">
-        <label className="ls-swatch" style={{ left: 0, top: 0, zIndex: 2, background: e.fg }}>
-          <span className="sr-only">Couleur de premier plan</span>
-          <input type="color" value={e.fg} onChange={(ev) => e.setColor('fg', ev.target.value)} />
-        </label>
-        <label className="ls-swatch" style={{ left: 12, top: 12, background: e.bg }}>
-          <span className="sr-only">Couleur d’arrière-plan</span>
-          <input type="color" value={e.bg} onChange={(ev) => e.setColor('bg', ev.target.value)} />
-        </label>
-      </div>
-      <div style={{ display: 'flex' }}>
-        <button type="button" className="ls-swap" title="Inverser (X)" aria-label="Inverser les couleurs" onClick={() => e.swapColors()}>
-          <ArrowLeftRight size={12} />
-        </button>
-        <button type="button" className="ls-swap" title="Couleurs par défaut (D)" aria-label="Couleurs par défaut" onClick={() => e.resetColors()}>
-          <RotateCcw size={12} />
-        </button>
+      <div className="ls-swatches-wrap">
+        <div className="ls-swatches" title="Couleurs de premier plan / d’arrière-plan (X : inverser, D : par défaut)">
+          <label className="ls-swatch" style={{ left: 0, top: 0, zIndex: 2, background: e.fg }}>
+            <span className="sr-only">Couleur de premier plan</span>
+            <input type="color" value={e.fg} onChange={(ev) => e.setColor('fg', ev.target.value)} />
+          </label>
+          <label className="ls-swatch" style={{ left: 12, top: 12, background: e.bg }}>
+            <span className="sr-only">Couleur d’arrière-plan</span>
+            <input type="color" value={e.bg} onChange={(ev) => e.setColor('bg', ev.target.value)} />
+          </label>
+        </div>
+        <div className="ls-swatch-actions">
+          <button type="button" className="ls-swap" title="Inverser (X)" aria-label="Inverser les couleurs" onClick={() => e.swapColors()}>
+            <ArrowLeftRight size={12} />
+          </button>
+          <button type="button" className="ls-swap" title="Couleurs par défaut (D)" aria-label="Couleurs par défaut" onClick={() => e.resetColors()}>
+            <RotateCcw size={12} />
+          </button>
+        </div>
       </div>
     </nav>
   )
@@ -121,10 +144,11 @@ function Range({ label, min, max, step = 1, value, onChange, suffix = '' }: { la
   )
 }
 
-export function OptionsBar({ editor: e }: { editor: Editor }) {
+export function OptionsBar({ editor: e, rightSlot }: { editor: Editor; rightSlot?: ReactNode }) {
   const o = e.options
   const set = e.setOption.bind(e)
   const t = e.tool
+  const ActiveIcon = TOOL_ICON[t]
   const selectionModes = (
     <div className="ls-seg" role="group" aria-label="Mode de sélection">
       {(
@@ -143,13 +167,17 @@ export function OptionsBar({ editor: e }: { editor: Editor }) {
   )
   return (
     <div className="ls-options" role="toolbar" aria-label="Options de l’outil">
-      <strong>{TOOL_LABEL[t]}</strong>
+      <span className="ls-options-tool">
+        <ActiveIcon size={13} style={{ color: 'var(--ls-accent)' }} />
+        {TOOL_LABEL[t]}
+      </span>
+      <span className="ls-options-sep" />
       {(t === 'brush' || t === 'pencil' || t === 'eraser') && (
         <>
           <Range label="Taille" min={1} max={500} value={o.size} onChange={(v) => set('size', v)} suffix="px" />
           {t !== 'pencil' && <Range label="Dureté" min={0} max={100} value={Math.round(o.hardness * 100)} onChange={(v) => set('hardness', v / 100)} suffix="%" />}
           <Range label="Opacité" min={1} max={100} value={Math.round(o.opacity * 100)} onChange={(v) => set('opacity', v / 100)} suffix="%" />
-          <span className="ls-muted">Maj+clic : ligne droite · [ ] : taille</span>
+          <span className="ls-muted">Maj+clic : ligne · [ ] : taille</span>
         </>
       )}
       {(t === 'marquee-rect' || t === 'marquee-ellipse' || t === 'lasso') && (
@@ -163,7 +191,7 @@ export function OptionsBar({ editor: e }: { editor: Editor }) {
           {t === 'wand' && selectionModes}
           <Range label="Tolérance" min={0} max={255} value={o.tolerance} onChange={(v) => set('tolerance', v)} />
           <label>
-            <input type="checkbox" checked={o.contiguous} onChange={(ev) => set('contiguous', ev.target.checked)} /> Pixels contigus
+            <input type="checkbox" checked={o.contiguous} onChange={(ev) => set('contiguous', ev.target.checked)} /> Contigus
           </label>
           <label>
             <input type="checkbox" checked={o.sampleMerged} onChange={(ev) => set('sampleMerged', ev.target.checked)} /> Tous les calques
@@ -178,13 +206,13 @@ export function OptionsBar({ editor: e }: { editor: Editor }) {
             <button type="button" aria-pressed={o.gradient === 'radial'} onClick={() => set('gradient', 'radial')}>Radial</button>
           </div>
           <Range label="Opacité" min={1} max={100} value={Math.round(o.opacity * 100)} onChange={(v) => set('opacity', v / 100)} suffix="%" />
-          <span className="ls-muted">Premier plan → arrière-plan · Maj : 45°</span>
+          <span className="ls-muted">1er plan → arrière-plan · Maj : 45°</span>
         </>
       )}
       {t === 'move' && (
         <>
           <label>
-            <input type="checkbox" checked={o.autoSelect} onChange={(ev) => set('autoSelect', ev.target.checked)} /> Sélection automatique du calque
+            <input type="checkbox" checked={o.autoSelect} onChange={(ev) => set('autoSelect', ev.target.checked)} /> Sélection auto
           </label>
           <button type="button" className="ls-btn" onClick={() => e.startTransform()}>
             Transformation (Ctrl+T)
@@ -193,19 +221,21 @@ export function OptionsBar({ editor: e }: { editor: Editor }) {
       )}
       {(t === 'shape-rect' || t === 'shape-ellipse') && (
         <>
-          <span className="ls-muted">Fond : couleur de premier plan</span>
+          <span className="ls-muted">Fond : 1er plan</span>
           <label>
-            <input type="checkbox" checked={o.shapeStroke} onChange={(ev) => set('shapeStroke', ev.target.checked)} /> Contour (arrière-plan)
+            <input type="checkbox" checked={o.shapeStroke} onChange={(ev) => set('shapeStroke', ev.target.checked)} /> Contour
           </label>
           {o.shapeStroke && <Range label="Épaisseur" min={1} max={100} value={o.strokeWidth} onChange={(v) => set('strokeWidth', v)} suffix="px" />}
         </>
       )}
-      {t === 'crop' && <span className="ls-muted">Tracez la zone, déplacez-la, puis Entrée pour recadrer · Échap pour annuler</span>}
-      {t === 'text' && <span className="ls-muted">Cliquez pour créer un texte, ou sur un texte existant pour le modifier dans Propriétés</span>}
-      {t === 'eyedropper' && <span className="ls-muted">Clic : premier plan · Alt+clic : arrière-plan</span>}
-      {t === 'zoom' && <span className="ls-muted">Clic : zoom avant · Alt+clic : zoom arrière · Ctrl+molette partout</span>}
-      {t === 'hand' && <span className="ls-muted">Astuce : maintenez Espace avec n’importe quel outil</span>}
-      {e.target === 'mask' && <span className="ls-btn" style={{ marginLeft: 'auto' }}>Édition du masque — noir masque, blanc révèle</span>}
+      {t === 'crop' && <span className="ls-muted">Tracez la zone puis Entrée pour recadrer · Échap pour annuler</span>}
+      {t === 'text' && <span className="ls-muted">Cliquez pour créer un texte, ou modifiez-le dans Propriétés</span>}
+      {t === 'eyedropper' && <span className="ls-muted">Clic : 1er plan · Alt+clic : arrière-plan</span>}
+      {t === 'zoom' && <span className="ls-muted">Clic : zoom avant · Alt+clic : zoom arrière</span>}
+      {t === 'hand' && <span className="ls-muted">Maintenez Espace avec n’importe quel outil</span>}
+      {e.target === 'mask' && <span className="ls-btn ls-btn-accent">Édition du masque</span>}
+      <div className="ls-spacer" />
+      {rightSlot}
     </div>
   )
 }

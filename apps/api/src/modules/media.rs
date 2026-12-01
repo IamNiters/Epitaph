@@ -182,10 +182,7 @@ pub async fn set_visibility(
 
 /// Lists all members of a class together with their public media items (empty
 /// when a member has set their gallery to private).
-pub async fn list_class_galleries(
-    db: &PgPool,
-    class_id: Uuid,
-) -> AppResult<Vec<ClassmateGallery>> {
+pub async fn list_class_galleries(db: &PgPool, class_id: Uuid) -> AppResult<Vec<ClassmateGallery>> {
     #[derive(FromRow)]
     struct MemberRow {
         user_id: Uuid,
