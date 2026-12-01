@@ -1,0 +1,8 @@
+[Unit]
+Description=EPITAPH backup (database + media)
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/epitaph/src/deploy/backup.sh

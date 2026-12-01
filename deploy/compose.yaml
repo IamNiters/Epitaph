@@ -80,6 +80,7 @@ services:
       - api
     environment:
       SITE_ADDRESS: ${SITE_ADDRESS:-${DOMAIN}}
+      DOMAIN: ${DOMAIN}
     ports:
       - "80:80"
       - "443:443"

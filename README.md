@@ -313,6 +313,16 @@ deploy/deploy.sh user@serveur
 
 Le script envoie le code commité (`git archive`), reconstruit les images et redémarre les services ; la base, les médias et les certificats sont conservés dans des volumes Docker.
 
+**Sauvegardes.** Le timer systemd `epitaph-backup` (fichiers dans `deploy/`) lance chaque nuit vers 3 h 30 [`deploy/backup.sh`](deploy/backup.sh) : un dump PostgreSQL par jour dans `/opt/epitaph/backups/db` (14 jours conservés) et une copie incrémentale des médias dans `/opt/epitaph/backups/media`. Commandes utiles sur le serveur :
+
+```bash
+sudo systemctl start epitaph-backup        # sauvegarde immédiate
+journalctl -u epitaph-backup -n 20         # résultat des dernières sauvegardes
+sudo /opt/epitaph/src/deploy/restore-db.sh /opt/epitaph/backups/db/epitaph_<date>.dump
+```
+
+Ces sauvegardes restent sur le même serveur : il faut encore les copier ailleurs (voir Reste à faire).
+
 ## État d’avancement
 
 - Landing page complète avec thème clair/sombre et pages d’aperçu des applications.
@@ -327,7 +337,7 @@ Le script envoie le code commité (`git archive`), reconstruit les images et red
 
 - Brancher un vrai service d’e-mail : aujourd’hui, le lien de réinitialisation est seulement écrit dans les logs, et uniquement en développement.
 - Permettre d’attribuer le rôle administrateur : la page `/admin` et le lien vers le système de design existent, mais aucun compte ne peut devenir administrateur.
-- Sauvegardes automatiques de la base et des médias (volumes Docker du serveur), supervision et alertes.
+- Copie des sauvegardes hors du serveur (Backup Storage OVH ou autre stockage), supervision et alertes.
 - Limitation de débit partagée (Redis) si l’API tourne sur plusieurs instances.
 - Tests du front : aucun test automatisé dans `apps/web` pour l’instant, et les studios n’ont pas encore été vérifiés à la main dans les navigateurs courants.
 
