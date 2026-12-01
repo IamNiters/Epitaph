@@ -46,7 +46,7 @@ export function AulaApp() {
   }, [pathname, hash])
 
   return (
-    <div data-theme={theme} className="epitaph-landing aula-canvas">
+    <div data-theme={theme} className={`epitaph-landing aula-canvas${reading ? ' aula-canvas-reader' : ''}`}>
       <div className="aula-window">
       <header className="aula-topbar">
         <div className="aula-topbar-inner">

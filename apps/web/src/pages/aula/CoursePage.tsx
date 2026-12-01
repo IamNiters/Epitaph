@@ -4,18 +4,11 @@ import { ArrowLeft, ArrowRight, BookOpen, Check, ChevronDown, Circle, Clock3, Pe
 import { completeLesson, createLesson, getCourse, updateCourse, updateLesson, type Lesson, type LessonContent } from '../../api/courses'
 import { getClass } from '../../api/education'
 import { courseUrl } from './ClassCourses'
+import { LessonBlockEditor, LessonBlockView, newLessonBlock, readLessonBlocks, saveLessonBlocks, type LessonBlock } from './LessonBlocks'
 import { Badge, Button, Empty, ErrorNote, Field, Loading, Modal, useAction, useLoad } from './ui'
 
 const blankLesson: LessonContent = { title: '', summary: '', objectives: '', content: '', minutes: 15 }
 const linkStyle = 'inline-flex items-center gap-2 rounded-xl border border-stone-200 px-3 py-2 text-sm font-medium hover:bg-stone-900/5 dark:border-white/15 dark:hover:bg-white/10'
-
-function lessonBlocks(content: string) {
-  return content.split(/\r?\n(?=## )|\r?\n\s*\r?\n/).filter(Boolean).map((block, index) => {
-    if (!block.startsWith('## ')) return { id: `section-${index + 1}`, heading: '', body: block }
-    const [heading, ...paragraph] = block.split(/\r?\n/)
-    return { id: `section-${index + 1}`, heading: heading.slice(3).trim(), body: paragraph.join('\n') }
-  })
-}
 
 export function CoursePage() {
   const { id = '', courseId = '', lessonId } = useParams()
@@ -31,7 +24,7 @@ function CourseWorkspace({ classId, courseId, lessonId }: { classId: string; cou
   const teaching = classroom.data?.myRole === 'teacher'
   const [pinnedLesson, setPinnedLesson] = useState<string>()
   const [courseEdit, setCourseEdit] = useState<{ title: string; description: string } | null>(null)
-  const [lessonEdit, setLessonEdit] = useState<{ id?: string; fields: LessonContent } | null>(null)
+  const [lessonEdit, setLessonEdit] = useState<{ id?: string; fields: LessonContent; blocks: LessonBlock[]; blocksChanged?: boolean } | null>(null)
   const saveCourse = useAction()
   const saveLesson = useAction()
   const publish = useAction()
@@ -43,7 +36,8 @@ function CourseWorkspace({ classId, courseId, lessonId }: { classId: string; cou
   const currentId = lessonId ?? pinnedLesson ?? lessons.find(lesson => !lesson.completed)?.id ?? lessons[0]?.id
   const index = lessons.findIndex(lesson => lesson.id === currentId)
   const lesson = lessons[index]
-  const blocks = lesson ? lessonBlocks(lesson.content) : []
+  const blocks = lesson ? readLessonBlocks(lesson.content) : []
+  const headings = blocks.filter(block => block.type === 'heading')
   const previous = lessons[index - 1]
   const next = index >= 0 ? lessons[index + 1] : undefined
   const completed = lessons.filter(item => item.completed).length
@@ -55,8 +49,9 @@ function CourseWorkspace({ classId, courseId, lessonId }: { classId: string; cou
 
   async function submitLesson() {
     if (!lessonEdit) return
-    const { id, fields } = lessonEdit
     await saveLesson.run(async () => {
+      const { id, blocks, blocksChanged } = lessonEdit
+      const fields = { ...lessonEdit.fields, content: !id || blocksChanged ? saveLessonBlocks(blocks) : lessonEdit.fields.content }
       const savedId = id ?? (await createLesson(classId, courseId, fields)).id
       if (id) await updateLesson(classId, courseId, id, fields)
       setLessonEdit(null)
@@ -82,7 +77,7 @@ function CourseWorkspace({ classId, courseId, lessonId }: { classId: string; cou
       {teaching && <div className="flex flex-wrap items-center gap-2">
         <Badge tone={course.published ? 'accent' : 'neutral'}>{course.published ? 'Publié' : 'Brouillon'}</Badge>
         <Button onClick={() => setCourseEdit({ title: course.title, description: course.description })}><Pencil size={14} /> Modifier le cours</Button>
-        <Button onClick={() => setLessonEdit({ fields: blankLesson })}><Plus size={15} /> Ajouter une leçon</Button>
+        <Button onClick={() => setLessonEdit({ fields: blankLesson, blocks: [newLessonBlock('text')] })}><Plus size={15} /> Ajouter une leçon</Button>
         <Button variant="primary" disabled={!course.published && !lessons.length} pending={publish.pending} onClick={() => void publish.run(async () => {
           await updateCourse(classId, courseId, { published: !course.published })
           await detail.reload()
@@ -109,7 +104,7 @@ function CourseWorkspace({ classId, courseId, lessonId }: { classId: string; cou
         {lesson ? <LessonReader key={`lecture-${lesson.id}`} lesson={lesson} blocks={blocks} index={index} count={lessons.length} teaching={teaching}
           previousUrl={previous ? lessonUrl(previous.id) : undefined} nextUrl={next ? lessonUrl(next.id) : undefined}
           pending={complete.pending} completionError={complete.error}
-          onEdit={() => setLessonEdit({ id: lesson.id, fields: {
+          onEdit={() => setLessonEdit({ id: lesson.id, blocks, fields: {
             title: lesson.title, summary: lesson.summary, objectives: lesson.objectives, content: lesson.content, minutes: lesson.minutes,
           } })}
           onComplete={() => void complete.run(async () => {
@@ -128,10 +123,10 @@ function CourseWorkspace({ classId, courseId, lessonId }: { classId: string; cou
             <Clock3 size={17} />
             <div><small>Lecture estimée</small>{lesson?.minutes ?? 0} min pour cette leçon</div>
           </div>
-          {blocks.some(block => block.heading) && <nav aria-label="Dans cette leçon" className="mt-4 border-t border-stone-200 pt-4 dark:border-white/10">
+          {headings.length > 0 && <nav aria-label="Dans cette leçon" className="mt-4 border-t border-stone-200 pt-4 dark:border-white/10">
             <h3 className="mb-2 text-xs font-semibold">Dans cette leçon</h3>
-            <ul className="grid gap-2">{blocks.filter(block => block.heading).map(block =>
-              <li key={block.id}><a href={`#${block.id}`} className="break-words text-xs text-stone-600 hover:underline dark:text-stone-300">{block.heading}</a></li>,
+            <ul className="grid gap-2">{headings.map(block =>
+              <li key={block.id}><a href={`#section-${block.id}`} className="break-words text-xs text-stone-600 hover:underline dark:text-stone-300">{block.text}</a></li>,
             )}</ul>
           </nav>}
         </div></aside>
@@ -147,7 +142,7 @@ function CourseWorkspace({ classId, courseId, lessonId }: { classId: string; cou
       <Field label="Titre du cours" value={courseEdit.title} onChange={title => setCourseEdit({ ...courseEdit, title })} maxLength={120} required autoFocus />
       <Field label="Présentation" value={courseEdit.description} onChange={description => setCourseEdit({ ...courseEdit, description })} maxLength={2000} multiline />
     </Modal>}
-    {lessonEdit && <Modal open title={lessonEdit.id ? 'Modifier la leçon' : 'Ajouter une leçon'} onClose={() => setLessonEdit(null)} onSubmit={submitLesson}
+    {lessonEdit && <Modal open wide title={lessonEdit.id ? 'Modifier la leçon' : 'Ajouter une leçon'} onClose={() => setLessonEdit(null)} onSubmit={submitLesson}
       submitLabel="Enregistrer la leçon" pending={saveLesson.pending} error={saveLesson.error}>
       <Field label="Titre de la leçon" value={lessonEdit.fields.title} onChange={title => changeLessonFields({ title })} maxLength={120} required autoFocus />
       <Field label="Introduction (facultatif)" value={lessonEdit.fields.summary} onChange={summary => changeLessonFields({ summary })} maxLength={2000} multiline />
@@ -156,15 +151,14 @@ function CourseWorkspace({ classId, courseId, lessonId }: { classId: string; cou
         <input type="number" min={1} max={480} required className="rounded-xl border border-stone-300 bg-transparent p-2 dark:border-white/15"
           value={lessonEdit.fields.minutes || ''} onChange={event => changeLessonFields({ minutes: Number(event.target.value) })} />
       </label>
-      <Field label="Contenu de la leçon" value={lessonEdit.fields.content} onChange={content => changeLessonFields({ content })} maxLength={30000} required multiline />
-      <p className="text-xs text-stone-500">Commencez une ligne par ## suivi d’une espace pour ajouter un titre de section.</p>
+      <LessonBlockEditor blocks={lessonEdit.blocks} onChange={blocks => setLessonEdit({ ...lessonEdit, blocks, blocksChanged: true })} />
       {course.published && <p className="text-xs text-stone-500">Les changements seront visibles immédiatement par les élèves.</p>}
     </Modal>}
   </div>
 }
 
 function LessonReader({ lesson, blocks, index, count, teaching, previousUrl, nextUrl, pending, completionError, onEdit, onComplete }: {
-  lesson: Lesson; blocks: ReturnType<typeof lessonBlocks>; index: number; count: number; teaching: boolean; previousUrl?: string; nextUrl?: string;
+  lesson: Lesson; blocks: LessonBlock[]; index: number; count: number; teaching: boolean; previousUrl?: string; nextUrl?: string;
   pending: boolean; completionError: string | null; onEdit: () => void; onComplete: () => void;
 }) {
   const objectives = lesson.objectives.split(/\r?\n/).map(line => line.trim()).filter(Boolean)
@@ -183,10 +177,7 @@ function LessonReader({ lesson, blocks, index, count, teaching, previousUrl, nex
         <ul className="mt-3 grid gap-2 text-sm xl:grid-cols-2">{objectives.map((objective, i) => <li key={i} className="flex items-start gap-2 break-words"><Check size={15} className="mt-0.5 shrink-0 text-emerald-700 dark:text-emerald-400" /><span className="min-w-0">{objective}</span></li>)}</ul>
       </section>}
       <div className="space-y-4 break-words leading-relaxed text-stone-700 dark:text-stone-200">
-        {blocks.map(({ id, heading, body }) => <div key={id} id={id} className={heading ? 'aula-lesson-section' : 'scroll-mt-24'}>
-          {heading && <h2 className="mb-2 text-xl font-semibold">{heading}</h2>}
-          {body && <p className="whitespace-pre-wrap">{body}</p>}
-        </div>)}
+        {blocks.map(block => <LessonBlockView key={block.id} block={block} />)}
       </div>
       <footer className="grid gap-3 border-t border-stone-200 pt-5 dark:border-white/10">
         {!teaching && (lesson.completed ? <p className="inline-flex items-center gap-2 text-sm font-semibold text-emerald-700 dark:text-emerald-400"><Check size={17} /> Leçon terminée</p> :

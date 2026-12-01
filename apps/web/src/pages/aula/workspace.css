@@ -115,7 +115,16 @@
 .aula-lesson-link:not([aria-current]):hover { background: var(--aula-paper); }
 .aula-lesson-title { overflow-wrap: anywhere; font-size: clamp(1.8rem, 3.2vw, 3.35rem); line-height: 1.06; letter-spacing: -.05em; font-weight: 680; }
 .aula-lesson-body { padding: clamp(18px, 3vw, 48px); min-width: 0; }
-.aula-lesson-body article { max-width: 75ch; margin-inline: auto; }
+.aula-canvas-reader { --aula-inset: clamp(8px, 1vw, 16px); }
+.aula-canvas-reader .aula-window { max-width: none; }
+.aula-lesson-body article { width: 100%; }
+.aula-block-editor { display: grid; gap: 12px; min-width: 0; border: 1px solid var(--aula-border); background: var(--aula-rail); border-radius: 12px; padding: 12px; }
+.aula-code-block { min-width: 0; margin: 0; border-radius: 12px; background: #23221f; color: #f8f3e7; overflow: hidden; }
+.aula-code-block figcaption { padding: 8px 14px; border-bottom: 1px solid #ffffff25; color: #e6d39e; font-size: .78rem; }
+.aula-code-block pre { margin: 0; padding: 14px; overflow-x: auto; font-size: .88rem; line-height: 1.65; }
+.aula-quiz-option { display: flex; align-items: flex-start; gap: 10px; padding: 8px 12px; border: 1px solid var(--aula-border); background: var(--aula-paper); border-radius: 8px; cursor: pointer; }
+.aula-quiz-option:has(input:checked) { border-color: var(--aula-gold-line); background: var(--aula-gold-bg); }
+.aula-quiz-option input { margin-top: .3em; accent-color: var(--aula-gold); }
 .aula-lesson-section { padding-top: 18px; border-top: 1px solid var(--aula-border); scroll-margin-top: calc(var(--aula-top) + 12px); }
 .aula-course-mobile { display: none; }
 .aula-course-gauge { display: block; width: 100%; height: 7px; appearance: none; border: 0; border-radius: 999px; overflow: hidden; background: var(--aula-border); }

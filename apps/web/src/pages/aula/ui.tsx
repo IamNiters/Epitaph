@@ -265,6 +265,7 @@ export const ROLE_LABELS: Record<string, string> = {
 export function Modal({
   title,
   open,
+  wide,
   onClose,
   onSubmit,
   children,
@@ -274,6 +275,7 @@ export function Modal({
 }: {
   title: string
   open: boolean
+  wide?: boolean
   onClose: () => void
   onSubmit: () => void
   children: ReactNode
@@ -300,7 +302,7 @@ export function Modal({
         aria-label={title}
         onSubmit={submit}
         onMouseDown={(e) => e.stopPropagation()}
-        className="mat-surface w-full max-w-lg rounded-2xl p-5 flex flex-col gap-4"
+        className={`mat-surface w-full rounded-2xl p-5 flex flex-col gap-4 ${wide ? 'max-w-3xl max-h-[calc(100dvh-2rem)] overflow-y-auto' : 'max-w-lg'}`}
       >
         <div className="flex items-center justify-between">
           <h2 className="text-lg font-semibold tracking-tight">{title}</h2>
