@@ -16,6 +16,7 @@ import {
   type ClassRole,
 } from '../../api/education'
 import { Members } from './Members'
+import { ClassCourses } from './ClassCourses'
 import {
   Badge,
   Button,
@@ -42,7 +43,7 @@ export function ClassPage() {
   const cls = useLoad(() => getClass(id), [id])
   const assignments = useLoad(() => listAssignments(id), [id])
   const members = useLoad(() => listClassMembers(id), [id])
-  const [tab, setTab] = useState<'devoirs' | 'membres'>('devoirs')
+  const [tab, setTab] = useState<'cours' | 'devoirs' | 'membres'>('cours')
   const teacher = cls.data?.myRole === 'teacher'
 
   const [copied, setCopied] = useState(false)
@@ -172,7 +173,7 @@ export function ClassPage() {
       )}
 
       <div role="tablist" aria-label="Sections de la classe" className="flex gap-1 border-b border-stone-200/80 dark:border-white/10">
-        {(['devoirs', 'membres'] as const).map((t) => (
+        {(['cours', 'devoirs', 'membres'] as const).map((t) => (
           <button
             key={t}
             role="tab"
@@ -183,12 +184,12 @@ export function ClassPage() {
               tab === t ? 'border-stone-900 dark:border-[#F5E5AD] text-stone-900 dark:text-stone-100' : 'border-transparent text-stone-500 hover:text-stone-800 dark:hover:text-stone-200'
             }`}
           >
-            {t === 'devoirs' ? `Devoirs${assignments.data ? ` (${assignments.data.length})` : ''}` : `Membres${members.data ? ` (${members.data.length})` : ''}`}
+            {t === 'cours' ? 'Cours' : t === 'devoirs' ? `Devoirs${assignments.data ? ` (${assignments.data.length})` : ''}` : `Membres${members.data ? ` (${members.data.length})` : ''}`}
           </button>
         ))}
       </div>
 
-      {tab === 'devoirs' ? (
+      {tab === 'cours' ? <ClassCourses key={id} classId={id} teacher={teacher} /> : tab === 'devoirs' ? (
         <section>
           <SectionTitle
             action={

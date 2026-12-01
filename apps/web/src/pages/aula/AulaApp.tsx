@@ -2,13 +2,14 @@
 // submissions, backed by the /api/v1 education endpoints.
 
 import { useEffect, useState } from 'react'
-import { Link, NavLink, Route, Routes, useNavigate } from 'react-router-dom'
+import { Link, NavLink, Route, Routes, useMatch, useNavigate } from 'react-router-dom'
 import { GraduationCap, Loader2, LogOut, Moon, Sun } from 'lucide-react'
 import { AuthModal } from '../../components/AuthModal'
 import { useAuth } from '../../context/AuthContext'
 import { useTheme } from '../graphlabs/useTheme'
 import { AssignmentPage } from './AssignmentPage'
 import { ClassPage } from './ClassPage'
+import { CoursePage } from './CoursePage'
 import { HomePage } from './HomePage'
 import { OrganizationPage } from './OrganizationPage'
 import { Button } from './ui'
@@ -18,6 +19,7 @@ export function AulaApp() {
   const [theme, toggleTheme] = useTheme()
   const [authMode, setAuthMode] = useState<'login' | 'register' | null>(null)
   const navigate = useNavigate()
+  const reading = useMatch('/apps/aula/espace/classes/:id/cours/:courseId/*')
 
   useEffect(() => {
     document.title = 'Aula — EPITAPH STUDIOS'
@@ -64,7 +66,7 @@ export function AulaApp() {
         </div>
       </header>
 
-      <main className="flex-1 w-full mx-auto max-w-6xl px-4 md:px-6 py-8">
+      <main className={`flex-1 w-full mx-auto px-4 md:px-6 py-8 ${reading ? 'max-w-[1440px]' : 'max-w-6xl'}`}>
         {loading ? (
           <p role="status" className="flex items-center gap-2 text-sm text-stone-500">
             <Loader2 size={16} className="animate-spin" /> Vérification de la session…
@@ -76,6 +78,8 @@ export function AulaApp() {
             <Route index element={<HomePage />} />
             <Route path="organisations/:id" element={<OrganizationPage />} />
             <Route path="classes/:id" element={<ClassPage />} />
+            <Route path="classes/:id/cours/:courseId" element={<CoursePage />} />
+            <Route path="classes/:id/cours/:courseId/lecons/:lessonId" element={<CoursePage />} />
             <Route path="devoirs/:id" element={<AssignmentPage />} />
             <Route path="*" element={<HomePage />} />
           </Routes>

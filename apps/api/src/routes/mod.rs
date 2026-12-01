@@ -3,6 +3,7 @@ mod battles;
 mod billing;
 mod catalog;
 mod chat;
+mod courses;
 mod documents;
 mod education;
 mod generations;
@@ -163,6 +164,26 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/classes/{id}/join-code", post(education::regenerate_code))
         .route("/classes/{id}/students", post(education::assign_student))
+        .route(
+            "/classes/{class}/courses",
+            get(courses::list).post(courses::create),
+        )
+        .route(
+            "/classes/{class}/courses/{course}",
+            get(courses::get).patch(courses::update),
+        )
+        .route(
+            "/classes/{class}/courses/{course}/lessons",
+            post(courses::add_lesson),
+        )
+        .route(
+            "/classes/{class}/courses/{course}/lessons/{lesson}",
+            axum::routing::put(courses::update_lesson),
+        )
+        .route(
+            "/classes/{class}/courses/{course}/lessons/{lesson}/completion",
+            axum::routing::put(courses::complete),
+        )
         .route(
             "/classes/{id}/members",
             get(education::list_class_members).post(education::add_class_member),
