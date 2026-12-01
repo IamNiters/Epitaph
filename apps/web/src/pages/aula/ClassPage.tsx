@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { Archive, ArchiveRestore, ArrowLeft, CalendarClock, Check, ChevronRight, Copy, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import { useAuth } from '../../context/AuthContext'
 import {
@@ -43,7 +43,9 @@ export function ClassPage() {
   const cls = useLoad(() => getClass(id), [id])
   const assignments = useLoad(() => listAssignments(id), [id])
   const members = useLoad(() => listClassMembers(id), [id])
-  const [tab, setTab] = useState<'cours' | 'devoirs' | 'membres'>('cours')
+  const [params, setParams] = useSearchParams()
+  const view = params.get('vue')
+  const tab = view === 'devoirs' || view === 'membres' ? view : 'cours'
   const teacher = cls.data?.myRole === 'teacher'
 
   const [copied, setCopied] = useState(false)
@@ -179,7 +181,7 @@ export function ClassPage() {
             role="tab"
             type="button"
             aria-selected={tab === t}
-            onClick={() => setTab(t)}
+            onClick={() => setParams(t === 'cours' ? {} : { vue: t })}
             className={`px-4 py-2 text-sm font-medium -mb-px border-b-2 ${
               tab === t ? 'border-stone-900 dark:border-[#F5E5AD] text-stone-900 dark:text-stone-100' : 'border-transparent text-stone-500 hover:text-stone-800 dark:hover:text-stone-200'
             }`}
