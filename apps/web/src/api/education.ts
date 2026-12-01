@@ -12,6 +12,7 @@ export type ClassRole = 'teacher' | 'student'
 export interface Organization {
   id: string
   name: string
+  joinCode?: string
   myRole: OrgRole
   memberCount: number
   classCount: number
@@ -81,9 +82,12 @@ const json = (method: string, body: unknown): RequestInit => ({ method, body: JS
 // Organizations
 export const listOrganizations = () => apiRequest<Organization[]>('/organizations')
 export const getOrganization = (id: string) => apiRequest<Organization>(`/organizations/${id}`)
-export const createOrganization = (name: string) => apiRequest<Organization>('/organizations', json('POST', { name }))
-export const renameOrganization = (id: string, name: string) =>
-  apiRequest<Organization>(`/organizations/${id}`, json('PATCH', { name }))
+export const createOrganization = (name: string, joinCode?: string) =>
+  apiRequest<Organization>('/organizations', json('POST', { name, joinCode }))
+export const updateOrganization = (id: string, patch: { name?: string; joinCode?: string | null }) =>
+  apiRequest<Organization>(`/organizations/${id}`, json('PATCH', patch))
+export const joinOrganization = (joinCode: string) =>
+  apiRequest<Organization>('/organizations/join', json('POST', { joinCode }))
 export const deleteOrganization = (id: string) => apiRequest<void>(`/organizations/${id}`, { method: 'DELETE' })
 export const listOrgMembers = (id: string) => apiRequest<Member[]>(`/organizations/${id}/members`)
 export const addOrgMember = (id: string, email: string, role: OrgRole) =>
@@ -97,9 +101,9 @@ export const removeOrgMember = (id: string, userId: string) =>
 export const listClasses = (organizationId?: string) =>
   apiRequest<Classroom[]>(organizationId ? `/classes?organizationId=${organizationId}` : '/classes')
 export const getClass = (id: string) => apiRequest<Classroom>(`/classes/${id}`)
-export const createClass = (organizationId: string, name: string, description = '') =>
-  apiRequest<Classroom>(`/organizations/${organizationId}/classes`, json('POST', { name, description }))
-export const updateClass = (id: string, patch: { name?: string; description?: string; archived?: boolean }) =>
+export const createClass = (organizationId: string, name: string, description = '', joinCode?: string) =>
+  apiRequest<Classroom>(`/organizations/${organizationId}/classes`, json('POST', { name, description, joinCode }))
+export const updateClass = (id: string, patch: { name?: string; description?: string; archived?: boolean; joinCode?: string }) =>
   apiRequest<Classroom>(`/classes/${id}`, json('PATCH', patch))
 export const deleteClass = (id: string) => apiRequest<void>(`/classes/${id}`, { method: 'DELETE' })
 export const joinClass = (joinCode: string) => apiRequest<Classroom>('/classes/join', json('POST', { joinCode }))
@@ -107,6 +111,8 @@ export const regenerateJoinCode = (id: string) => apiRequest<Classroom>(`/classe
 export const listClassMembers = (id: string) => apiRequest<Member[]>(`/classes/${id}/members`)
 export const addClassMember = (id: string, email: string, role: ClassRole) =>
   apiRequest<Member[]>(`/classes/${id}/members`, json('POST', { email, role }))
+export const assignClassStudent = (id: string, userId: string) =>
+  apiRequest<void>(`/classes/${id}/students`, json('POST', { userId }))
 export const removeClassMember = (id: string, userId: string) =>
   apiRequest<void>(`/classes/${id}/members/${userId}`, { method: 'DELETE' })
 

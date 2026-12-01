@@ -2,7 +2,7 @@ import { useState, type FormEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { Archive, Building2, ChevronRight, KeyRound, Plus, Users } from 'lucide-react'
 import { useAuth } from '../../context/AuthContext'
-import { createOrganization, joinClass, listClasses, listOrganizations, type Classroom } from '../../api/education'
+import { createOrganization, joinClass, joinOrganization, listClasses, listOrganizations } from '../../api/education'
 import { Badge, Button, Card, Empty, ErrorNote, Field, Loading, Modal, ROLE_LABELS, SectionTitle, useAction, useLoad } from './ui'
 
 export function HomePage() {
@@ -13,23 +13,29 @@ export function HomePage() {
   const [showArchived, setShowArchived] = useState(false)
 
   const [code, setCode] = useState('')
+  const [kind, setKind] = useState<'class' | 'organization'>('class')
   const join = useAction()
   const onJoin = async (e: FormEvent) => {
     e.preventDefault()
-    let joined: Classroom | null = null
-    const ok = await join.run(async () => {
-      joined = await joinClass(code.replace(/[^A-Z0-9]/g, ''))
+    await join.run(async () => {
+      if (kind === 'class') {
+        const classroom = await joinClass(code.trim())
+        navigate(`/apps/aula/espace/classes/${classroom.id}`)
+      } else {
+        const organization = await joinOrganization(code.trim())
+        navigate(`/apps/aula/espace/organisations/${organization.id}`)
+      }
     })
-    if (ok && joined) navigate(`/apps/aula/espace/classes/${(joined as Classroom).id}`)
   }
 
   const [orgOpen, setOrgOpen] = useState(false)
   const [orgName, setOrgName] = useState('')
+  const [orgCode, setOrgCode] = useState('')
   const createOrg = useAction()
   const onCreateOrg = async () => {
     let id = ''
     const ok = await createOrg.run(async () => {
-      id = (await createOrganization(orgName.trim())).id
+      id = (await createOrganization(orgName.trim(), orgCode.trim() || undefined)).id
     })
     if (ok) navigate(`/apps/aula/espace/organisations/${id}`)
   }
@@ -58,15 +64,23 @@ export function HomePage() {
         <Card className="p-5">
           <form onSubmit={onJoin} className="flex flex-col gap-3">
             <div className="flex items-center gap-2 font-semibold">
-              <KeyRound size={16} /> Rejoindre une classe
+              <KeyRound size={16} /> Rejoindre avec un code Aula
             </div>
             <p className="text-sm text-stone-500 dark:text-stone-400">Saisissez le code communiqué par votre enseignant·e.</p>
+            <label className="flex flex-col gap-1 text-sm">
+              Type d’invitation
+              <select className="rounded-xl border border-stone-300 bg-white px-3 py-2 dark:border-white/15 dark:bg-stone-900" value={kind} onChange={(e) => setKind(e.target.value === 'organization' ? 'organization' : 'class')}>
+                <option value="class">Classe</option>
+                <option value="organization">Établissement</option>
+              </select>
+            </label>
             <div className="flex gap-2">
               <input
                 value={code}
                 onChange={(e) => setCode(e.target.value.toUpperCase())}
                 placeholder="Ex. 7KQ2MP9X"
-                aria-label="Code de la classe"
+                aria-label="Code d’inscription Aula"
+                maxLength={32}
                 required
                 className="flex-1 min-w-0 rounded-xl border border-stone-300/80 dark:border-white/15 bg-white/80 dark:bg-white/5 px-3 py-2 text-sm font-mono tracking-widest focus:outline-none focus:ring-2 focus:ring-[#E8CF6E]/70"
               />
@@ -180,6 +194,8 @@ export function HomePage() {
         error={createOrg.error}
       >
         <Field label="Nom" value={orgName} onChange={setOrgName} placeholder="École de design de Lyon" required maxLength={120} autoFocus />
+        <Field label="Code d’inscription des élèves (facultatif)" value={orgCode} onChange={(value) => setOrgCode(value.toUpperCase())} maxLength={32} placeholder="Ex. ECOLE-LYON" />
+        <p className="text-xs text-stone-500">De 8 à 32 caractères : lettres, chiffres et tirets. Un code est généré si le champ reste vide.</p>
       </Modal>
     </div>
   )

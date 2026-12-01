@@ -24,19 +24,26 @@ const CLASS_CREATORS: &[&str] = &["owner", "admin", "teacher"];
 // --- Organizations ---------------------------------------------------------
 
 #[derive(Deserialize)]
-pub struct NameBody {
+#[serde(rename_all = "camelCase")]
+pub struct CreateOrgBody {
     name: String,
+    join_code: Option<String>,
 }
 
 pub async fn create_org(
     State(state): State<AppState>,
     auth: AuthUser,
-    Json(body): Json<NameBody>,
+    Json(body): Json<CreateOrgBody>,
 ) -> AppResult<(StatusCode, Json<Organization>)> {
     let name = validation::text("name", &body.name, 2, 120)?;
+    let code = body
+        .join_code
+        .as_deref()
+        .map(edu::normalize_join_code)
+        .transpose()?;
     Ok((
         StatusCode::CREATED,
-        Json(edu::create_org(&state.db, auth.id, &name).await?),
+        Json(edu::create_org(&state.db, auth.id, &name, code.as_deref()).await?),
     ))
 }
 
@@ -55,15 +62,38 @@ pub async fn get_org(
     Ok(Json(edu::find_org(&state.db, auth.id, id).await?))
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateOrgBody {
+    name: Option<String>,
+    #[serde(default, deserialize_with = "nullable")]
+    join_code: Option<Option<String>>,
+}
+
 pub async fn update_org(
     State(state): State<AppState>,
     auth: AuthUser,
     Path(id): Path<Uuid>,
-    Json(body): Json<NameBody>,
+    Json(body): Json<UpdateOrgBody>,
 ) -> AppResult<Json<Organization>> {
     edu::require_org_role(&state.db, id, auth.id, MANAGERS).await?;
-    let name = validation::text("name", &body.name, 2, 120)?;
-    edu::rename_org(&state.db, id, &name).await?;
+    let name = body
+        .name
+        .as_deref()
+        .map(|name| validation::text("name", name, 2, 120))
+        .transpose()?;
+    let code = body
+        .join_code
+        .as_ref()
+        .map(|code| code.as_deref().map(edu::normalize_join_code).transpose())
+        .transpose()?;
+    edu::update_org(
+        &state.db,
+        id,
+        name.as_deref(),
+        code.as_ref().map(|code| code.as_deref()),
+    )
+    .await?;
     Ok(Json(edu::find_org(&state.db, auth.id, id).await?))
 }
 
@@ -162,10 +192,12 @@ pub async fn remove_org_member(
 // --- Classes ---------------------------------------------------------------
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct CreateClassBody {
     name: String,
     #[serde(default)]
     description: String,
+    join_code: Option<String>,
 }
 
 pub async fn create_class(
@@ -177,9 +209,24 @@ pub async fn create_class(
     edu::require_org_role(&state.db, org, auth.id, CLASS_CREATORS).await?;
     let name = validation::text("name", &body.name, 1, 120)?;
     let description = validation::text("description", &body.description, 0, 2000)?;
+    let code = body
+        .join_code
+        .as_deref()
+        .map(edu::normalize_join_code)
+        .transpose()?;
     Ok((
         StatusCode::CREATED,
-        Json(edu::create_class(&state.db, org, auth.id, &name, &description).await?),
+        Json(
+            edu::create_class(
+                &state.db,
+                org,
+                auth.id,
+                &name,
+                &description,
+                code.as_deref(),
+            )
+            .await?,
+        ),
     ))
 }
 
@@ -208,10 +255,12 @@ pub async fn get_class(
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct UpdateClassBody {
     name: Option<String>,
     description: Option<String>,
     archived: Option<bool>,
+    join_code: Option<String>,
 }
 
 pub async fn update_class(
@@ -231,12 +280,18 @@ pub async fn update_class(
         .as_deref()
         .map(|v| validation::text("description", v, 0, 2000))
         .transpose()?;
+    let code = body
+        .join_code
+        .as_deref()
+        .map(edu::normalize_join_code)
+        .transpose()?;
     edu::update_class(
         &state.db,
         id,
         name.as_deref(),
         description.as_deref(),
         body.archived,
+        code.as_deref(),
     )
     .await?;
     Ok(Json(edu::find_class(&state.db, auth.id, id).await?))
@@ -276,9 +331,25 @@ pub async fn join_class(
     Json(body): Json<JoinBody>,
 ) -> AppResult<Json<Class>> {
     state.auth_limiter.check("class-join", ip)?;
-    let code = body.join_code.trim().to_ascii_uppercase();
-    let class_id = edu::join_by_code(&state.db, auth.id, &code).await?;
+    let code = edu::normalize_join_code(&body.join_code)?;
+    let mut tx = state.db.begin().await?;
+    let class_id = edu::join_class_by_code(&mut tx, auth.id, &code).await?;
+    tx.commit().await?;
     Ok(Json(edu::find_class(&state.db, auth.id, class_id).await?))
+}
+
+pub async fn join_org(
+    State(state): State<AppState>,
+    ClientIp(ip): ClientIp,
+    auth: AuthUser,
+    Json(body): Json<JoinBody>,
+) -> AppResult<Json<Organization>> {
+    state.auth_limiter.check("org-join", ip)?;
+    let code = edu::normalize_join_code(&body.join_code)?;
+    let mut tx = state.db.begin().await?;
+    let org = edu::join_org_by_code(&mut tx, auth.id, &code).await?;
+    tx.commit().await?;
+    Ok(Json(edu::find_org(&state.db, auth.id, org).await?))
 }
 
 pub async fn list_class_members(
@@ -308,11 +379,28 @@ pub async fn add_class_member(
     let user = users::id_by_email(&state.db, &email)
         .await?
         .ok_or_else(|| AppError::Validation("no account uses this email".into()))?;
-    edu::add_class_member(&state.db, id, user, &role).await?;
+    edu::add_class_member(&state.db, id, user, &role, true).await?;
     Ok((
         StatusCode::CREATED,
         Json(edu::list_class_members(&state.db, id).await?),
     ))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AssignStudentBody {
+    user_id: Uuid,
+}
+
+pub async fn assign_student(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(id): Path<Uuid>,
+    Json(body): Json<AssignStudentBody>,
+) -> AppResult<StatusCode> {
+    edu::require_class_teacher(&state.db, id, auth.id).await?;
+    edu::add_class_member(&state.db, id, body.user_id, "student", false).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// Teachers remove anyone; students can leave.

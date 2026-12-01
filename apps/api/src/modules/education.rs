@@ -28,6 +28,8 @@ pub struct Organization {
     pub id: Uuid,
     pub name: String,
     pub my_role: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub join_code: Option<String>,
     pub member_count: i64,
     pub class_count: i64,
     pub created_at: DateTime<Utc>,
@@ -44,21 +46,32 @@ pub struct Member {
 }
 
 const ORG_SELECT: &str = "SELECT o.id, o.name, om.role AS my_role,
+        CASE WHEN om.role IN ('owner', 'admin') THEN o.join_code END AS join_code,
         (SELECT COUNT(*) FROM organization_members x WHERE x.organization_id = o.id) AS member_count,
         (SELECT COUNT(*) FROM classes c WHERE c.organization_id = o.id) AS class_count,
         o.created_at
     FROM organizations o
     JOIN organization_members om ON om.organization_id = o.id";
 
-pub async fn create_org(db: &PgPool, user: Uuid, name: &str) -> AppResult<Organization> {
+pub async fn create_org(
+    db: &PgPool,
+    user: Uuid,
+    name: &str,
+    code: Option<&str>,
+) -> AppResult<Organization> {
     let id = Uuid::new_v4();
     let mut tx = db.begin().await?;
-    sqlx::query("INSERT INTO organizations (id, name, created_by) VALUES ($1, $2, $3)")
-        .bind(id)
-        .bind(name)
-        .bind(user)
-        .execute(&mut *tx)
-        .await?;
+    let code = code.map(str::to_owned).unwrap_or_else(token::join_code);
+    sqlx::query(
+        "INSERT INTO organizations (id, name, created_by, join_code) VALUES ($1, $2, $3, $4)",
+    )
+    .bind(id)
+    .bind(name)
+    .bind(user)
+    .bind(code)
+    .execute(&mut *tx)
+    .await
+    .map_err(join_code_conflict)?;
     sqlx::query(
         "INSERT INTO organization_members (organization_id, user_id, role) VALUES ($1, $2, 'owner')",
     )
@@ -89,12 +102,23 @@ pub async fn find_org(db: &PgPool, user: Uuid, id: Uuid) -> AppResult<Organizati
         .ok_or(AppError::NotFound)
 }
 
-pub async fn rename_org(db: &PgPool, id: Uuid, name: &str) -> AppResult<()> {
-    sqlx::query("UPDATE organizations SET name = $2, updated_at = now() WHERE id = $1")
-        .bind(id)
-        .bind(name)
-        .execute(db)
-        .await?;
+pub async fn update_org(
+    db: &PgPool,
+    id: Uuid,
+    name: Option<&str>,
+    code: Option<Option<&str>>,
+) -> AppResult<()> {
+    sqlx::query(
+        "UPDATE organizations SET name = COALESCE($2, name),
+        join_code = CASE WHEN $3 THEN $4 ELSE join_code END, updated_at = now() WHERE id = $1",
+    )
+    .bind(id)
+    .bind(name)
+    .bind(code.is_some())
+    .bind(code.flatten())
+    .execute(db)
+    .await
+    .map_err(join_code_conflict)?;
     Ok(())
 }
 
@@ -240,8 +264,8 @@ pub struct Class {
 }
 
 /// Effective class role: class membership, or `teacher` for org owners/admins.
-const EFFECTIVE_ROLE: &str = "COALESCE(cm.role,
-        CASE WHEN om.role IN ('owner', 'admin') THEN 'teacher' END)";
+const EFFECTIVE_ROLE: &str =
+    "CASE WHEN om.role IN ('owner', 'admin') THEN 'teacher' ELSE cm.role END";
 
 fn class_select(user_param: u8) -> String {
     format!(
@@ -263,6 +287,7 @@ pub async fn create_class(
     user: Uuid,
     name: &str,
     description: &str,
+    code: Option<&str>,
 ) -> AppResult<Class> {
     let id = Uuid::new_v4();
     let mut tx = db.begin().await?;
@@ -274,10 +299,11 @@ pub async fn create_class(
     .bind(org)
     .bind(name)
     .bind(description)
-    .bind(token::join_code())
+    .bind(code.map(str::to_owned).unwrap_or_else(token::join_code))
     .bind(user)
     .execute(&mut *tx)
-    .await?;
+    .await
+    .map_err(join_code_conflict)?;
     sqlx::query("INSERT INTO class_members (class_id, user_id, role) VALUES ($1, $2, 'teacher')")
         .bind(id)
         .bind(user)
@@ -348,18 +374,21 @@ pub async fn update_class(
     name: Option<&str>,
     description: Option<&str>,
     archived: Option<bool>,
+    code: Option<&str>,
 ) -> AppResult<()> {
     sqlx::query(
         "UPDATE classes SET name = COALESCE($2, name), description = COALESCE($3, description),
-            archived = COALESCE($4, archived), updated_at = now()
+            archived = COALESCE($4, archived), join_code = COALESCE($5, join_code), updated_at = now()
          WHERE id = $1",
     )
     .bind(id)
     .bind(name)
     .bind(description)
     .bind(archived)
+    .bind(code)
     .execute(db)
-    .await?;
+    .await
+    .map_err(join_code_conflict)?;
     Ok(())
 }
 
@@ -368,7 +397,8 @@ pub async fn regenerate_join_code(db: &PgPool, id: Uuid) -> AppResult<()> {
         .bind(id)
         .bind(token::join_code())
         .execute(db)
-        .await?;
+        .await
+        .map_err(join_code_conflict)?;
     Ok(())
 }
 
@@ -382,34 +412,93 @@ pub async fn delete_class(db: &PgPool, id: Uuid) -> AppResult<()> {
 
 /// Joins a class as a student with its code; also adds the user to the
 /// organization as a student when they are not already a member.
-pub async fn join_by_code(db: &PgPool, user: Uuid, code: &str) -> AppResult<Uuid> {
-    let mut tx = db.begin().await?;
+pub async fn join_class_by_code(
+    db: &mut sqlx::PgConnection,
+    user: Uuid,
+    code: &str,
+) -> AppResult<Uuid> {
     let class: Option<(Uuid, Uuid)> = sqlx::query_as(
-        "SELECT id, organization_id FROM classes WHERE join_code = $1 AND NOT archived",
+        "SELECT id, organization_id FROM classes WHERE join_code = $1 AND NOT archived FOR SHARE",
     )
     .bind(code)
-    .fetch_optional(&mut *tx)
+    .fetch_optional(&mut *db)
     .await?;
-    let (class_id, org_id) =
-        class.ok_or_else(|| AppError::Validation("invalid or expired join code".into()))?;
-    sqlx::query(
-        "INSERT INTO organization_members (organization_id, user_id, role) VALUES ($1, $2, 'student')
-         ON CONFLICT DO NOTHING",
-    )
-    .bind(org_id)
-    .bind(user)
-    .execute(&mut *tx)
-    .await?;
+    let (class_id, org_id) = class.ok_or_else(invalid_join_code)?;
+    join_org_as_student(db, org_id, user).await?;
+    lock_org_membership(db, org_id, user).await?;
     sqlx::query(
         "INSERT INTO class_members (class_id, user_id, role) VALUES ($1, $2, 'student')
          ON CONFLICT DO NOTHING",
     )
     .bind(class_id)
     .bind(user)
-    .execute(&mut *tx)
+    .execute(&mut *db)
     .await?;
-    tx.commit().await?;
     Ok(class_id)
+}
+
+pub async fn join_org_by_code(
+    db: &mut sqlx::PgConnection,
+    user: Uuid,
+    code: &str,
+) -> AppResult<Uuid> {
+    let org = sqlx::query_scalar("SELECT id FROM organizations WHERE join_code = $1 FOR SHARE")
+        .bind(code)
+        .fetch_optional(&mut *db)
+        .await?
+        .ok_or_else(invalid_join_code)?;
+    join_org_as_student(db, org, user).await?;
+    Ok(org)
+}
+
+async fn join_org_as_student(db: &mut sqlx::PgConnection, org: Uuid, user: Uuid) -> AppResult<()> {
+    sqlx::query(
+        "INSERT INTO organization_members (organization_id, user_id, role) VALUES ($1, $2, 'student')
+         ON CONFLICT DO NOTHING",
+    )
+    .bind(org)
+    .bind(user)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+async fn lock_org_membership(
+    db: &mut sqlx::PgConnection,
+    org: Uuid,
+    user: Uuid,
+) -> AppResult<String> {
+    sqlx::query_scalar(
+        "SELECT role FROM organization_members WHERE organization_id = $1 AND user_id = $2 FOR SHARE",
+    )
+    .bind(org)
+    .bind(user)
+    .fetch_optional(db)
+    .await?
+    .ok_or_else(|| AppError::Validation("L’élève doit d’abord rejoindre l’établissement.".into()))
+}
+
+fn join_code_conflict(error: sqlx::Error) -> AppError {
+    conflict_on_unique(error, "Ce code d’inscription est déjà utilisé.")
+}
+
+fn invalid_join_code() -> AppError {
+    AppError::Validation("Ce code d’inscription est invalide ou n’est plus actif.".into())
+}
+
+pub fn normalize_join_code(value: &str) -> AppResult<String> {
+    let value = value.trim();
+    if !(8..=32).contains(&value.len())
+        || !value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+        || !value.bytes().any(|byte| byte.is_ascii_alphanumeric())
+    {
+        return Err(AppError::Validation(
+            "Le code doit contenir de 8 à 32 caractères : lettres, chiffres et tirets.".into(),
+        ));
+    }
+    Ok(value.to_ascii_uppercase())
 }
 
 pub async fn list_class_members(db: &PgPool, class: Uuid) -> AppResult<Vec<Member>> {
@@ -425,29 +514,38 @@ pub async fn list_class_members(db: &PgPool, class: Uuid) -> AppResult<Vec<Membe
 }
 
 /// Adds a user (who must belong to the class's organization) to a class.
-pub async fn add_class_member(db: &PgPool, class: Uuid, user: Uuid, role: &str) -> AppResult<()> {
-    let in_org: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM organization_members om JOIN classes c
-            ON c.organization_id = om.organization_id WHERE c.id = $1 AND om.user_id = $2)",
+pub async fn add_class_member(
+    db: &PgPool,
+    class: Uuid,
+    user: Uuid,
+    role: &str,
+    replace_role: bool,
+) -> AppResult<()> {
+    let mut tx = db.begin().await?;
+    let org: Uuid = sqlx::query_scalar(
+        "SELECT organization_id FROM classes WHERE id = $1 AND NOT archived FOR SHARE",
     )
     .bind(class)
-    .bind(user)
-    .fetch_one(db)
-    .await?;
-    if !in_org {
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::Validation("Cette classe est introuvable ou archivée.".into()))?;
+    let org_role = lock_org_membership(&mut tx, org, user).await?;
+    if !replace_role && org_role != "student" {
         return Err(AppError::Validation(
-            "the user must first be a member of the organization".into(),
+            "Seuls les élèves de l’établissement peuvent être affectés à une classe.".into(),
         ));
     }
     sqlx::query(
         "INSERT INTO class_members (class_id, user_id, role) VALUES ($1, $2, $3)
-         ON CONFLICT (class_id, user_id) DO UPDATE SET role = EXCLUDED.role",
+         ON CONFLICT (class_id, user_id) DO UPDATE SET role = EXCLUDED.role WHERE $4",
     )
     .bind(class)
     .bind(user)
     .bind(role)
-    .execute(db)
+    .bind(replace_role)
+    .execute(&mut *tx)
     .await?;
+    tx.commit().await?;
     Ok(())
 }
 

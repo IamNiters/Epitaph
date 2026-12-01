@@ -8,6 +8,7 @@ type AuthMode = 'login' | 'register' | 'forgot'
 interface AuthModalProps {
   open: boolean
   initialMode?: 'login' | 'register'
+  initialRole?: UserRole
   onClose: () => void
   onSuccess: () => void
   onContinueLocal: () => void
@@ -16,6 +17,7 @@ interface AuthModalProps {
 export function AuthModal({
   open,
   initialMode = 'login',
+  initialRole = 'creator',
   onClose,
   onSuccess,
   onContinueLocal,
@@ -25,7 +27,9 @@ export function AuthModal({
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [displayName, setDisplayName] = useState('')
-  const [role, setRole] = useState<UserRole>('creator')
+  const [role, setRole] = useState<UserRole>(initialRole)
+  const [aulaKind, setAulaKind] = useState<'organization' | 'class'>('organization')
+  const [aulaCode, setAulaCode] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [resetSent, setResetSent] = useState(false)
@@ -33,10 +37,13 @@ export function AuthModal({
   useEffect(() => {
     if (open) {
       setMode(initialMode)
+      setRole(initialRole)
+      setAulaKind('organization')
+      setAulaCode('')
       setError(null)
       setResetSent(false)
     }
-  }, [open, initialMode])
+  }, [open, initialMode, initialRole])
 
   function switchMode(next: AuthMode) {
     setMode(next)
@@ -73,6 +80,7 @@ export function AuthModal({
           password,
           displayName: displayName.trim(),
           role,
+          aulaInvite: role === 'student' && aulaCode.trim() ? { kind: aulaKind, code: aulaCode.trim() } : undefined,
         })
       }
       onSuccess()
@@ -199,6 +207,23 @@ export function AuthModal({
                   <option value="teacher">Enseignant</option>
                 </select>
               </label>
+              {role === 'student' && (
+                <fieldset className="grid gap-2 rounded-xl border border-stone-200 p-3 dark:border-white/15">
+                  <legend className="px-1 text-xs font-medium">Invitation Aula (facultatif)</legend>
+                  <label className="flex flex-col gap-1 text-xs">
+                    Type d’invitation
+                    <select className="rounded-lg border border-stone-200 bg-stone-50 p-2 text-sm dark:border-white/15 dark:bg-[#1e1e24]" value={aulaKind} onChange={(e) => setAulaKind(e.target.value === 'class' ? 'class' : 'organization')}>
+                      <option value="organization">Établissement</option>
+                      <option value="class">Classe</option>
+                    </select>
+                  </label>
+                  <label className="flex flex-col gap-1 text-xs">
+                    Code d’inscription Aula
+                    <input className="rounded-lg border border-stone-200 bg-stone-50 p-2 font-mono text-sm dark:border-white/15 dark:bg-white/5" value={aulaCode} maxLength={32} autoComplete="off" onChange={(e) => setAulaCode(e.target.value.toUpperCase())} />
+                  </label>
+                  {aulaKind === 'class' && <p className="text-xs text-stone-500">Le code de classe vous inscrit aussi dans son établissement.</p>}
+                </fieldset>
+              )}
             </>
           )}
 

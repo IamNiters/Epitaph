@@ -30,8 +30,8 @@ pub struct Credentials {
 
 const COLUMNS: &str = "id, email, display_name, role, gallery_public, default_image_model, default_video_model, default_upscale_model, created_at, updated_at";
 
-pub async fn create(
-    db: &PgPool,
+pub async fn create<'e>(
+    db: impl sqlx::PgExecutor<'e>,
     email: &str,
     password_hash: &str,
     display_name: &str,

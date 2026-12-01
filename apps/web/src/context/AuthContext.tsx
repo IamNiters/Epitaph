@@ -4,10 +4,10 @@ import {
   login as apiLogin,
   logout as apiLogout,
   register as apiRegister,
+  type RegisterPayload,
   updateMe as apiUpdateMe,
   type UpdateProfilePayload,
   type User,
-  type UserRole,
 } from '../api/client'
 
 interface AuthContextValue {
@@ -15,7 +15,7 @@ interface AuthContextValue {
   /** True until the initial session check has finished. */
   loading: boolean
   signIn: (email: string, password: string) => Promise<User>
-  signUp: (payload: { email: string; password: string; displayName: string; role?: UserRole }) => Promise<User>
+  signUp: (payload: RegisterPayload) => Promise<User>
   signOut: () => Promise<void>
   updateProfile: (payload: UpdateProfilePayload) => Promise<User>
   /** Re-reads the session from the API (e.g. after a password reset). */
@@ -58,7 +58,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const signUp = useCallback(
-    async (payload: { email: string; password: string; displayName: string; role?: UserRole }) => {
+    async (payload: RegisterPayload) => {
       const response = await apiRegister(payload)
       setUser(response.user)
       return response.user

@@ -98,12 +98,15 @@ export async function login(email: string, password: string): Promise<SessionRes
   })
 }
 
-export async function register(payload: {
+export interface RegisterPayload {
   email: string
   password: string
   displayName: string
   role?: UserRole
-}): Promise<SessionResponse> {
+  aulaInvite?: { kind: 'organization' | 'class'; code: string }
+}
+
+export async function register(payload: RegisterPayload): Promise<SessionResponse> {
   return apiRequest<SessionResponse>('/auth/register', {
     method: 'POST',
     body: JSON.stringify(payload),

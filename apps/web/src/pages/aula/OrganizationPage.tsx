@@ -4,13 +4,14 @@ import { ArrowLeft, ChevronRight, Pencil, Plus, Trash2, Users } from 'lucide-rea
 import { useAuth } from '../../context/AuthContext'
 import {
   addOrgMember,
+  assignClassStudent,
   createClass,
   deleteOrganization,
   getOrganization,
   listClasses,
   listOrgMembers,
   removeOrgMember,
-  renameOrganization,
+  updateOrganization,
   setOrgMemberRole,
   type OrgRole,
 } from '../../api/education'
@@ -33,21 +34,30 @@ export function OrganizationPage() {
   const [classOpen, setClassOpen] = useState(false)
   const [className, setClassName] = useState('')
   const [classDesc, setClassDesc] = useState('')
+  const [classCode, setClassCode] = useState('')
   const create = useAction()
   const onCreateClass = async () => {
     let classId = ''
     const ok = await create.run(async () => {
-      classId = (await createClass(id, className.trim(), classDesc.trim())).id
+      classId = (await createClass(id, className.trim(), classDesc.trim(), classCode.trim() || undefined)).id
     })
     if (ok) navigate(`/apps/aula/espace/classes/${classId}`)
   }
 
   const [renameOpen, setRenameOpen] = useState(false)
   const [name, setName] = useState('')
+  const [joinCode, setJoinCode] = useState('')
   const rename = useAction()
   const onRename = async () => {
-    if (await rename.run(async () => org.setData(await renameOrganization(id, name.trim())))) setRenameOpen(false)
+    if (await rename.run(async () => org.setData(await updateOrganization(id, { name: name.trim(), joinCode: joinCode.trim() || null })))) setRenameOpen(false)
   }
+
+  const [studentId, setStudentId] = useState('')
+  const [targetClass, setTargetClass] = useState('')
+  const [assignmentNotice, setAssignmentNotice] = useState('')
+  const assign = useAction()
+  const students = (members.data ?? []).filter((member) => member.role === 'student')
+  const teachableClasses = (classes.data ?? []).filter((classroom) => classroom.myRole === 'teacher' && !classroom.archived)
 
   const remove = useAction()
   const onDelete = async () => {
@@ -81,10 +91,11 @@ export function OrganizationPage() {
               <Button
                 onClick={() => {
                   setName(o.name)
+                  setJoinCode(o.joinCode ?? '')
                   setRenameOpen(true)
                 }}
               >
-                <Pencil size={14} /> Renommer
+                <Pencil size={14} /> Paramètres
               </Button>
             )}
             {role === 'owner' && (
@@ -96,6 +107,16 @@ export function OrganizationPage() {
         </div>
         <ErrorNote message={remove.error} />
       </div>
+
+      {isManager && (
+        <Card className="flex flex-col gap-2 p-4">
+          <h2 className="font-semibold">Code d’inscription de l’établissement</h2>
+          {o.joinCode ? <>
+            <code className="w-fit rounded-lg bg-[#F5E5AD]/60 px-3 py-1 font-mono dark:bg-[#F5E5AD]/15">{o.joinCode}</code>
+            <p className="text-sm text-stone-500">Communiquez ce code aux élèves. Ils pourront rejoindre l’établissement à l’inscription ou depuis Aula.</p>
+          </> : <p className="text-sm text-stone-500">Ajoutez un code dans les paramètres pour activer les inscriptions.</p>}
+        </Card>
+      )}
 
       <section>
         <SectionTitle
@@ -142,6 +163,38 @@ export function OrganizationPage() {
       {canSeeMembers && (
         <section>
           <SectionTitle>Membres</SectionTitle>
+          {teachableClasses.length > 0 && students.length > 0 && (
+            <Card className="mb-4 p-4">
+              <form className="grid gap-3" onSubmit={(event) => {
+                event.preventDefault()
+                setAssignmentNotice('')
+                void assign.run(async () => {
+                  await assignClassStudent(targetClass, studentId)
+                  await classes.reload()
+                  setAssignmentNotice('Élève affecté à la classe.')
+                })
+              }}>
+                <h3 className="font-semibold">Affecter un élève à une classe</h3>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <label className="grid gap-1 text-sm">Élève
+                    <select className="rounded-xl border border-stone-300 bg-white p-2 dark:border-white/15 dark:bg-stone-900" value={studentId} onChange={(event) => setStudentId(event.target.value)} required>
+                      <option value="">Sélectionner un élève</option>
+                      {students.map((student) => <option key={student.userId} value={student.userId}>{student.displayName} · {student.email}</option>)}
+                    </select>
+                  </label>
+                  <label className="grid gap-1 text-sm">Classe
+                    <select className="rounded-xl border border-stone-300 bg-white p-2 dark:border-white/15 dark:bg-stone-900" value={targetClass} onChange={(event) => setTargetClass(event.target.value)} required>
+                      <option value="">Sélectionner une classe</option>
+                      {teachableClasses.map((classroom) => <option key={classroom.id} value={classroom.id}>{classroom.name}</option>)}
+                    </select>
+                  </label>
+                </div>
+                <div><Button type="submit" variant="primary" pending={assign.pending}>Affecter</Button></div>
+                {assignmentNotice && <p role="status" className="text-sm">{assignmentNotice}</p>}
+                <ErrorNote message={assign.error} />
+              </form>
+            </Card>
+          )}
           {members.loading && !members.data ? (
             <Loading />
           ) : members.error ? (
@@ -176,11 +229,12 @@ export function OrganizationPage() {
       >
         <Field label="Nom" value={className} onChange={setClassName} placeholder="B3 — Direction créative" required maxLength={120} autoFocus />
         <Field label="Description (facultatif)" value={classDesc} onChange={setClassDesc} multiline maxLength={2000} />
-        <p className="text-xs text-stone-500">Un code d’accès est créé automatiquement pour que vos élèves rejoignent la classe.</p>
+        <Field label="Code d’inscription des élèves (facultatif)" value={classCode} onChange={(value) => setClassCode(value.toUpperCase())} maxLength={32} placeholder="Ex. DESIGN-B3" />
+        <p className="text-xs text-stone-500">De 8 à 32 caractères : lettres, chiffres et tirets. Un code est généré si le champ reste vide.</p>
       </Modal>
 
       <Modal
-        title="Renommer l’établissement"
+        title="Paramètres de l’établissement"
         open={renameOpen}
         onClose={() => setRenameOpen(false)}
         onSubmit={onRename}
@@ -189,6 +243,8 @@ export function OrganizationPage() {
         error={rename.error}
       >
         <Field label="Nom" value={name} onChange={setName} required maxLength={120} autoFocus />
+        <Field label="Code d’inscription des élèves" value={joinCode} onChange={(value) => setJoinCode(value.toUpperCase())} maxLength={32} />
+        <p className="text-xs text-stone-500">Effacez le code pour désactiver les nouvelles adhésions par invitation.</p>
       </Modal>
     </div>
   )

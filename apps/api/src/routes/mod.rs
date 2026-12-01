@@ -126,6 +126,7 @@ pub fn router(state: AppState) -> Router {
             "/organizations/{id}/members/{user_id}",
             axum::routing::patch(education::update_org_member).delete(education::remove_org_member),
         )
+        .route("/organizations/join", post(education::join_org))
         .route("/organizations/{id}/classes", post(education::create_class))
         .route("/classes", get(education::list_classes))
         .route("/classes/join", post(education::join_class))
@@ -136,6 +137,7 @@ pub fn router(state: AppState) -> Router {
                 .delete(education::delete_class),
         )
         .route("/classes/{id}/join-code", post(education::regenerate_code))
+        .route("/classes/{id}/students", post(education::assign_student))
         .route(
             "/classes/{id}/members",
             get(education::list_class_members).post(education::add_class_member),

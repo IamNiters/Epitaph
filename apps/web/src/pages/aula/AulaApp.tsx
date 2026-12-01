@@ -16,7 +16,7 @@ import { Button } from './ui'
 export function AulaApp() {
   const { user, loading, signOut } = useAuth()
   const [theme, toggleTheme] = useTheme()
-  const [authOpen, setAuthOpen] = useState(false)
+  const [authMode, setAuthMode] = useState<'login' | 'register' | null>(null)
   const navigate = useNavigate()
 
   useEffect(() => {
@@ -70,7 +70,7 @@ export function AulaApp() {
             <Loader2 size={16} className="animate-spin" /> Vérification de la session…
           </p>
         ) : !user ? (
-          <SignInGate onSignIn={() => setAuthOpen(true)} />
+          <SignInGate onSignIn={() => setAuthMode('login')} onSignUp={() => setAuthMode('register')} />
         ) : (
           <Routes>
             <Route index element={<HomePage />} />
@@ -83,12 +83,13 @@ export function AulaApp() {
       </main>
 
       <AuthModal
-        open={authOpen}
-        initialMode="login"
-        onClose={() => setAuthOpen(false)}
-        onSuccess={() => setAuthOpen(false)}
+        open={authMode !== null}
+        initialMode={authMode ?? 'login'}
+        initialRole="student"
+        onClose={() => setAuthMode(null)}
+        onSuccess={() => setAuthMode(null)}
         onContinueLocal={() => {
-          setAuthOpen(false)
+          setAuthMode(null)
           navigate('/app')
         }}
       />
@@ -96,7 +97,7 @@ export function AulaApp() {
   )
 }
 
-function SignInGate({ onSignIn }: { onSignIn: () => void }) {
+function SignInGate({ onSignIn, onSignUp }: { onSignIn: () => void; onSignUp: () => void }) {
   return (
     <div className="max-w-xl mx-auto text-center py-16 flex flex-col items-center gap-5">
       <span className="w-14 h-14 rounded-2xl bg-[#F5E5AD] text-stone-900 flex items-center justify-center shadow-sm">
@@ -104,11 +105,12 @@ function SignInGate({ onSignIn }: { onSignIn: () => void }) {
       </span>
       <h1 className="text-4xl md:text-5xl font-semibold tracking-tighter">Votre espace Aula</h1>
       <p className="text-stone-600 dark:text-stone-400">
-        Classes, devoirs, rendus et corrections. Connectez-vous pour retrouver vos classes, ou pour en rejoindre une avec le code
-        donné par votre enseignant·e.
+        Classes, devoirs, rendus et corrections. Vous pouvez utiliser un code d’établissement ou de classe en créant un compte étudiant,
+        ou depuis Aula si vous avez déjà un compte.
       </p>
-      <div className="flex gap-2">
-        <Button variant="primary" onClick={onSignIn}>
+      <div className="flex flex-wrap justify-center gap-2">
+        <Button variant="primary" onClick={onSignUp}>Créer un compte étudiant</Button>
+        <Button onClick={onSignIn}>
           Se connecter
         </Button>
         <Link to="/apps/aula" className="btn-secondary dark:text-stone-900 rounded-xl px-3.5 py-2 text-sm font-medium">

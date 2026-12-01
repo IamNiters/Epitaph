@@ -12,7 +12,7 @@ use crate::{
     auth::{clear_session_cookie, password, session_cookie, token, AuthUser},
     error::{AppError, AppResult},
     extract::Json,
-    modules::{catalog, password_resets, sessions, users, validation},
+    modules::{catalog, education, password_resets, sessions, users, validation},
     rate_limit::ClientIp,
     state::AppState,
 };
@@ -24,6 +24,14 @@ pub struct RegisterBody {
     password: String,
     display_name: String,
     role: Option<String>,
+    aula_invite: Option<AulaInvite>,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+enum AulaInvite {
+    Organization { code: String },
+    Class { code: String },
 }
 
 #[derive(Deserialize)]
@@ -80,12 +88,41 @@ pub async fn register(
     let display_name = validation::text("displayName", &body.display_name, 1, 80)?;
     let role = validation::one_of(
         "role",
-        body.role.as_deref().unwrap_or("creator"),
+        body.role
+            .as_deref()
+            .unwrap_or(if body.aula_invite.is_some() {
+                "student"
+            } else {
+                "creator"
+            }),
         users::ROLES,
     )?;
 
+    if body.aula_invite.is_some() && role != "student" {
+        return Err(AppError::Validation(
+            "Le code Aula à l’inscription est réservé au profil élève.".into(),
+        ));
+    }
+
     let hash = password::hash_async(body.password).await?;
-    let user = users::create(&state.db, &email, &hash, &display_name, &role).await?;
+    let mut tx = state.db.begin().await?;
+    let user = users::create(&mut *tx, &email, &hash, &display_name, &role).await?;
+    match body.aula_invite {
+        Some(AulaInvite::Organization { code }) => {
+            education::join_org_by_code(&mut tx, user.id, &education::normalize_join_code(&code)?)
+                .await?;
+        }
+        Some(AulaInvite::Class { code }) => {
+            education::join_class_by_code(
+                &mut tx,
+                user.id,
+                &education::normalize_join_code(&code)?,
+            )
+            .await?;
+        }
+        None => {}
+    }
+    tx.commit().await?;
     start_session(&state, &headers, user, StatusCode::CREATED).await
 }
 

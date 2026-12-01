@@ -65,9 +65,12 @@ export function ClassPage() {
   const [editOpen, setEditOpen] = useState(false)
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
+  const [classCode, setClassCode] = useState('')
   const edit = useAction()
   const onEdit = async () => {
-    if (await edit.run(async () => cls.setData(await updateClass(id, { name: name.trim(), description: description.trim() })))) {
+    if (await edit.run(async () => cls.setData(await updateClass(id, {
+      name: name.trim(), description: description.trim(), joinCode: classCode.trim(),
+    })))) {
       setEditOpen(false)
     }
   }
@@ -125,6 +128,7 @@ export function ClassPage() {
                 onClick={() => {
                   setName(c.name)
                   setDescription(c.description)
+                  setClassCode(c.joinCode ?? '')
                   setEditOpen(true)
                 }}
               >
@@ -149,7 +153,7 @@ export function ClassPage() {
             <p className="text-xs text-stone-500">
               {c.archived
                 ? 'La classe est archivée : le code ne permet plus de la rejoindre.'
-                : 'Les élèves le saisissent dans leur espace Aula pour rejoindre la classe.'}
+                : 'Les élèves peuvent saisir ce code à l’inscription ou depuis Aula. Il donne aussi accès à l’établissement.'}
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -241,6 +245,7 @@ export function ClassPage() {
       <Modal title="Modifier la classe" open={editOpen} onClose={() => setEditOpen(false)} onSubmit={onEdit} submitLabel="Enregistrer" pending={edit.pending} error={edit.error}>
         <Field label="Nom" value={name} onChange={setName} required maxLength={120} autoFocus />
         <Field label="Description" value={description} onChange={setDescription} multiline maxLength={2000} />
+        <Field label="Code d’inscription des élèves" value={classCode} onChange={(value) => setClassCode(value.toUpperCase())} required maxLength={32} />
       </Modal>
 
       <Modal title="Nouveau devoir" open={newOpen} onClose={() => setNewOpen(false)} onSubmit={onCreate} submitLabel="Publier" pending={create.pending} error={create.error}>
