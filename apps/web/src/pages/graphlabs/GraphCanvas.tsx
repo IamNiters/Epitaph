@@ -43,6 +43,8 @@ interface GraphCanvasProps {
   onOpenSettings?: () => void
   onChange: (graph: Graph) => void
   onRun: (nodeId: string) => void
+  /** Disables generation with this explanation (demo). */
+  blockedReason?: string
 }
 
 type Drag =
@@ -68,6 +70,7 @@ export function GraphCanvas({
   onOpenSettings,
   onChange,
   onRun,
+  blockedReason,
 }: GraphCanvasProps) {
   const containerRef = useRef<HTMLDivElement>(null)
   const graphRef = useRef(graph)
@@ -464,6 +467,7 @@ export function GraphCanvas({
             }
             onRun={() => onRun(node.id)}
             onOpenSettings={onOpenSettings}
+            blockedReason={blockedReason}
             onDelete={() => {
               onChange(removeNode(graph, node.id))
               setSelectedNode(null)

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
+import { Link, Navigate, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import {
   ArrowLeft,
   Check,
@@ -75,6 +75,11 @@ export function GraphLabsStudio() {
   const example = (location.state as { initialPrompt?: string } | null)?.initialPrompt
   const [theme, toggleTheme] = useTheme()
   const [authOpen, setAuthOpen] = useState(false)
+  const [authMode, setAuthMode] = useState<'login' | 'register'>('login')
+  const openAuth = (mode: 'login' | 'register') => {
+    setAuthMode(mode)
+    setAuthOpen(true)
+  }
   const preview = user?.role === 'admin' ? readWorkspacePreview() : null
   const mode = preview?.mode ?? theme
   const changeTheme = preview ? undefined : toggleTheme
@@ -89,18 +94,25 @@ export function GraphLabsStudio() {
       style={previewStyle(preview?.theme ?? defaults, mode)}
       className="epitaph-landing gl-studio h-dvh flex flex-col overflow-hidden"
     >
-      {demo ? (
-        <GraphLabsDemo
-          key={location.key}
-          prompt={example}
-          themeButton={<ThemeButton theme={mode} toggleTheme={changeTheme} />}
-        />
-      ) : loading ? (
+      {loading ? (
         <div className="flex-1 flex items-center justify-center text-sm text-stone-500" role="status">
           <Loader2 size={16} className="animate-spin mr-2" /> Vérification de la session…
         </div>
+      ) : demo && user ? (
+        // Signed in: the demo is replaced by the real studio (the landing
+        // prompt, if any, is handed over to the canvas).
+        <Navigate to="/apps/graphlabs/studio?tab=studio" replace state={example ? { initialPrompt: example } : null} />
+      ) : demo ? (
+        <GraphLabsDemo
+          key={location.key}
+          prompt={example}
+          theme={mode}
+          toggleTheme={changeTheme}
+          onSignIn={() => openAuth('login')}
+          onSignUp={() => openAuth('register')}
+        />
       ) : !user ? (
-        <SignInGate theme={mode} toggleTheme={changeTheme} onSignIn={() => setAuthOpen(true)} />
+        <SignInGate theme={mode} toggleTheme={changeTheme} onSignIn={() => openAuth('login')} />
       ) : (
         <Studio
           theme={mode}
@@ -112,7 +124,7 @@ export function GraphLabsStudio() {
       )}
       <AuthModal
         open={authOpen}
-        initialMode="login"
+        initialMode={authMode}
         onClose={() => setAuthOpen(false)}
         onSuccess={() => setAuthOpen(false)}
         onContinueLocal={() => {
@@ -246,6 +258,27 @@ function Studio({
   const [galleryFolderFilter, setGalleryFolderFilter] = useState<string | null>(null)
 
   const dirty = useRef(false)
+
+  // Prompt typed on the landing page before signing in: put it in the first
+  // empty TEXT node of the workflow that opens (or a new one), once.
+  const location = useLocation()
+  const handedPrompt = useRef((location.state as { initialPrompt?: string } | null)?.initialPrompt ?? null)
+  const withHandedPrompt = (g: Graph): Graph => {
+    const text = handedPrompt.current?.trim()
+    if (!text) return g
+    handedPrompt.current = null
+    dirty.current = true
+    const empty = g.nodes.find((n) => n.type === 'prompt' && !n.data.text.trim())
+    if (empty) return updateNode(g, empty.id, (n) => (n.type === 'prompt' ? { ...n, data: { text } } : n))
+    const count = g.nodes.filter((n) => n.type === 'prompt').length
+    return {
+      ...g,
+      nodes: [
+        ...g.nodes,
+        { id: uid('prompt'), type: 'prompt', label: `TEXT #${count + 1}`, position: { x: 120, y: 420 }, data: { text } },
+      ],
+    }
+  }
   const pendingSave = useRef<Promise<boolean> | null>(null)
   const graphRef = useRef<Graph | null>(null)
   graphRef.current = graph
@@ -357,7 +390,7 @@ function Studio({
     fetchWorkflow(projectId, workflowId)
       .then((wf) => {
         if (!active) return
-        setGraph(normalizeGraph(wf.graph))
+        setGraph(withHandedPrompt(normalizeGraph(wf.graph)))
         setName(wf.name)
         setSaveState('saved')
       })

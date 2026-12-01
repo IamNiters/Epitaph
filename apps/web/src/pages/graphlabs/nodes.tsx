@@ -35,6 +35,8 @@ interface NodeCardProps {
   onChange: (node: GraphNode) => void
   onRun: () => void
   onOpenSettings?: () => void
+  /** Shown instead of the run button when generation is not possible (e.g. demo). */
+  blockedReason?: string
   onDelete: () => void
 }
 
@@ -224,15 +226,18 @@ function GenerateBody({
   onChange,
   onRun,
   onOpenSettings,
+  blockedReason,
 }: NodeCardProps & { node: Extract<GraphNode, { type: 'generate' }> }) {
   const models = catalog.filter((m) => m.kind === node.data.kind)
   const model = catalog.find((m) => m.id === node.data.model)
   const running = node.data.status === 'running' || node.data.status === 'queued'
   const prompt = promptFor(graph, node.id)
-  const blocker = !model
+  const blocker = blockedReason
+    ? blockedReason
+    : !model
     ? 'Choisissez un modèle dans Paramètres.'
     : !model.available
-      ? 'Génération indisponible : aucun fournisseur IA n’est configuré sur le serveur.'
+      ? 'Ce modèle n’est pas disponible pour le moment.'
       : model.promptRequired && !prompt?.trim()
         ? 'Branchez un nœud TEXT rempli sur l’entrée Prompt.'
         : model.options.some((o) => o.required && !node.data.options[o.name]?.trim())
