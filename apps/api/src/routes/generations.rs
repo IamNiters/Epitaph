@@ -151,7 +151,7 @@ pub async fn create(
             }
         }
     };
-    let estimate = catalog::estimated_credits(model.id, &options);
+    let estimate = catalog::estimated_credits(model.id, &options, body.input_media_ids.len());
 
     // Budget check and job insert in one transaction (the key row is locked).
     let mut tx = state.db.begin().await?;

@@ -94,7 +94,7 @@ pub fn task_body(request: &GenerationRequest) -> Option<Value> {
                 (!request.image_urls.is_empty()).then(|| json!(request.image_urls)),
             )
         }),
-        "nano-banana-2" => json!({
+        "nano-banana-2" | "nano-banana-2-1" => json!({
             "model": request.model,
             "input": {
                 "prompt": request.prompt,
@@ -104,6 +104,64 @@ pub fn task_body(request: &GenerationRequest) -> Option<Value> {
                 "output_format": opt("outputFormat"),
             }
         }),
+        "gpt-image-2-text-to-image" | "gpt-image-2-image-to-image" => {
+            let input = with_image(
+                json!({
+                    "prompt": request.prompt,
+                    "aspect_ratio": opt("aspectRatio"),
+                    "resolution": opt("resolution"),
+                    "background": opt("background"),
+                }),
+                "input_urls",
+                image_array(request),
+            );
+            json!({ "model": request.model, "input": input })
+        }
+        "seedream/5-5-text-to-image"
+        | "seedream/5-5-image-to-image"
+        | "seedream/5-flash-text-to-image"
+        | "seedream/5-flash-image-to-image" => {
+            let input = with_image(
+                json!({
+                    "prompt": request.prompt,
+                    "aspect_ratio": opt("aspectRatio"),
+                    "size": opt("resolution"),
+                    "output_format": opt("outputFormat"),
+                    "nsfw_checker": true,
+                }),
+                "image_urls",
+                image_array(request),
+            );
+            let background = request.options.get("background").map(|value| json!(value));
+            json!({ "model": request.model, "input": with_image(input, "background", background) })
+        }
+        "minimax-h3/text-to-image"
+        | "minimax-h3/image-edit"
+        | "flux-3/klein-text-to-image"
+        | "flux-3/klein-edit-image"
+        | "kling-4-0/image" => {
+            let mut input = with_image(
+                json!({
+                    "prompt": request.prompt,
+                    "aspect_ratio": opt("aspectRatio"),
+                    "resolution": opt("resolution"),
+                }),
+                "image_urls",
+                image_array(request),
+            );
+            if let Some(format) = request.options.get("outputFormat") {
+                input["output_format"] = json!(format);
+            }
+            if request.model.starts_with("flux-3/") {
+                input["num_images"] = json!(1);
+                input["nsfw_checker"] = json!(true);
+            }
+            if request.model == "kling-4-0/image" {
+                input["mode"] = json!("default");
+                input["count"] = json!(1);
+            }
+            json!({ "model": request.model, "input": input })
+        }
         "veo3-fast" | "veo3-quality" => json!({
             "model": "veo-3-1",
             "input": {
@@ -145,6 +203,10 @@ pub fn task_body(request: &GenerationRequest) -> Option<Value> {
         _ => return None,
     };
     Some(body)
+}
+
+fn image_array(request: &GenerationRequest) -> Option<Value> {
+    (!request.image_urls.is_empty()).then(|| json!(request.image_urls))
 }
 
 fn with_image(mut input: Value, key: &str, value: Option<Value>) -> Value {

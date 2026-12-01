@@ -24,6 +24,7 @@ use crate::{
         storage::Storage,
     },
     config::{AppEnv, Config},
+    modules::kie_market::KieMarket,
     rate_limit::RateLimiter,
     secrets::SecretBox,
     state::AppState,
@@ -98,6 +99,7 @@ pub async fn build_state(
             .timeout(Duration::from_secs(300))
             .build()?,
         storage: Arc::new(storage),
+        kie_market: Arc::new(KieMarket::new()?),
         ai,
         mailer,
         db,

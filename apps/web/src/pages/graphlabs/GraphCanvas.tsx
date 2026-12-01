@@ -200,7 +200,7 @@ export function GraphCanvas({
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement
-      if (el.closest('input, textarea, select, [contenteditable="true"]')) return
+      if (el.closest('dialog, input, textarea, select, [contenteditable="true"]')) return
       if (e.key === 'Delete' || e.key === 'Backspace') {
         const g = graphRef.current
         if (selectedNode) {
@@ -248,6 +248,7 @@ export function GraphCanvas({
     const el = containerRef.current
     if (!el) return
     const onWheel = (e: WheelEvent) => {
+      if (e.target instanceof Element && e.target.closest('dialog')) return
       e.preventDefault()
       if (e.ctrlKey || e.metaKey || Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
         zoomAt(e.deltaY < 0 ? 1.1 : 1 / 1.1, e.clientX, e.clientY)
