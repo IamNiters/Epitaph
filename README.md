@@ -299,6 +299,20 @@ Pages principales :
 | `/app` | Atelier et galerie de démonstration, fonctionnement local |
 | `/reset-password` | Réinitialisation du mot de passe (lien reçu par e-mail) |
 
+## Déploiement
+
+Le dossier [`deploy/`](deploy/) contient la pile de production pour un serveur unique (Docker) : PostgreSQL, stockage S3 (SeaweedFS), l’API et Caddy, qui sert le front, relaie `/api` et obtient automatiquement le certificat HTTPS.
+
+Sur le serveur (une fois) : installer Docker, faire pointer le domaine vers son IP, puis créer `/opt/epitaph/.env` à partir de [`deploy/.env.example`](deploy/.env.example) avec des secrets générés par `openssl rand -hex 32`.
+
+Depuis un poste de développement (Git Bash), chaque mise en production :
+
+```bash
+deploy/deploy.sh user@serveur
+```
+
+Le script envoie le code commité (`git archive`), reconstruit les images et redémarre les services ; la base, les médias et les certificats sont conservés dans des volumes Docker.
+
 ## État d’avancement
 
 - Landing page complète avec thème clair/sombre et pages d’aperçu des applications.
@@ -313,7 +327,7 @@ Pages principales :
 
 - Brancher un vrai service d’e-mail : aujourd’hui, le lien de réinitialisation est seulement écrit dans les logs, et uniquement en développement.
 - Permettre d’attribuer le rôle administrateur : la page `/admin` et le lien vers le système de design existent, mais aucun compte ne peut devenir administrateur.
-- Déploiement : images Docker, HTTPS (cookies `Secure`), secrets de production, stockage S3 réel, sauvegardes de la base.
+- Sauvegardes automatiques de la base et des médias (volumes Docker du serveur), supervision et alertes.
 - Limitation de débit partagée (Redis) si l’API tourne sur plusieurs instances.
 - Tests du front : aucun test automatisé dans `apps/web` pour l’instant, et les studios n’ont pas encore été vérifiés à la main dans les navigateurs courants.
 

@@ -44,6 +44,9 @@ pub struct Config {
     pub kie: Option<KieConfig>,
     pub generation_poll_interval: Duration,
     pub auth_rate_limit_per_minute: u32,
+    /// Behind a reverse proxy: take the client IP from the last
+    /// X-Forwarded-For entry (the one the proxy appended).
+    pub trust_proxy: bool,
 }
 
 fn var(name: &str) -> Option<String> {
@@ -134,6 +137,7 @@ impl Config {
             kie,
             generation_poll_interval: Duration::from_secs(parse_or("GENERATION_POLL_SECONDS", 5)?),
             auth_rate_limit_per_minute: parse_or("AUTH_RATE_LIMIT_PER_MINUTE", 10)?,
+            trust_proxy: parse_or("TRUST_PROXY", false)?,
         })
     }
 
@@ -159,6 +163,7 @@ impl Config {
             kie: None,
             generation_poll_interval: Duration::from_millis(50),
             auth_rate_limit_per_minute: 1000,
+            trust_proxy: false,
         }
     }
 }

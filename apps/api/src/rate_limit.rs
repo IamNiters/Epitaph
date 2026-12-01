@@ -13,7 +13,7 @@ use axum::{
     http::request::Parts,
 };
 
-use crate::error::AppError;
+use crate::{error::AppError, state::AppState};
 
 const WINDOW: Duration = Duration::from_secs(60);
 
@@ -56,15 +56,33 @@ impl RateLimiter {
     }
 }
 
-/// Peer IP of the TCP connection. Falls back to loopback when the server is
-/// not run with connect info (e.g. in tests).
+/// Client IP: the TCP peer, or — when `TRUST_PROXY` is set — the last
+/// X-Forwarded-For entry, which the trusted reverse proxy appended itself
+/// (earlier entries are client-controlled). Falls back to loopback when the
+/// server is not run with connect info (e.g. in tests).
 #[derive(Debug, Clone, Copy)]
 pub struct ClientIp(pub IpAddr);
 
-impl<S: Send + Sync> FromRequestParts<S> for ClientIp {
+impl FromRequestParts<AppState> for ClientIp {
     type Rejection = std::convert::Infallible;
 
-    async fn from_request_parts(parts: &mut Parts, _: &S) -> Result<Self, Self::Rejection> {
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        if state.config.trust_proxy {
+            let forwarded = parts
+                .headers
+                .get_all("x-forwarded-for")
+                .iter()
+                .filter_map(|v| v.to_str().ok())
+                .flat_map(|v| v.split(','))
+                .filter_map(|ip| ip.trim().parse::<IpAddr>().ok())
+                .next_back();
+            if let Some(ip) = forwarded {
+                return Ok(ClientIp(ip));
+            }
+        }
         Ok(ClientIp(
             parts
                 .extensions
