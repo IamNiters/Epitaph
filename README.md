@@ -295,7 +295,8 @@ Pages principales :
 | `/` | Landing page |
 | `/apps/graphlabs`, `/apps/graphlabs/studio` | Présentation et studio GraphLabs (workflows de nœuds, génération IA) |
 | `/apps/layer`, `/apps/layer/studio` | Présentation et éditeur d’images à calques |
-| `/apps/forma`, `/apps/motion`, `/apps/campaign`, `/apps/orbit`, `/apps/aula`, `/apps/collective` | Pages d’aperçu (applications pas encore construites) |
+| `/apps/aula`, `/apps/aula/espace` | Présentation et espace éducatif Aula (classes, devoirs, rendus) |
+| `/apps/forma`, `/apps/motion`, `/apps/campaign`, `/apps/orbit`, `/apps/collective` | Pages d’aperçu (applications pas encore construites) |
 | `/app` | Atelier et galerie de démonstration, fonctionnement local |
 | `/reset-password` | Réinitialisation du mot de passe (lien reçu par e-mail) |
 
@@ -329,6 +330,7 @@ Ces sauvegardes restent sur le même serveur : il faut encore les copier ailleur
 - Comptes (session par cookie), mot de passe oublié, liste d’attente.
 - **GraphLabs** : canevas de nœuds (texte, génération d’image, génération vidéo, agrandissement, sorties), câbles typés, sauvegarde automatique des workflows, bibliothèque de médias du projet. La génération réelle demande une clé KIE.
 - **Layer** : éditeur d’images à calques inspiré de Photopea et de [photocraft](https://github.com/storytold/photocraft) (idées d’architecture uniquement, aucun code repris) : pinceau, crayon, gomme, pot de peinture, dégradé, pipette, sélections (rectangle, ellipse, lasso, baguette magique), transformation libre, recadrage, 16 modes de fusion, masques, calques de réglage, texte et formes, historique, palette de commandes, enregistrement dans les projets.
+- **Aula** : espace éducatif (`/apps/aula/espace`) — établissements et membres, classes avec code d’accès, devoirs avec échéance, rendus de projets par les élèves, consultation en lecture seule et correction (note, commentaire) par les enseignant·es.
 - **API** : comptes, projets, médias, génération IA, workflows, documents, espaces éducatifs ; 21 tests automatisés.
 
 ## Reste à faire
@@ -357,7 +359,7 @@ Ces sauvegardes restent sur le même serveur : il faut encore les copier ailleur
 
 **Éducation**
 
-- Interface front des espaces éducatifs : l’API est prête (organisations, classes, devoirs, rendus, corrections), aucune page ne l’utilise encore.
+- Aula (`/apps/aula/espace`) couvre établissements, classes, codes d’accès, devoirs, rendus et corrections. Restent : groupes, parcours pédagogiques, grilles d’évaluation, notifications (e-mail) et vérification manuelle dans les navigateurs.
 
 **Landing**
 

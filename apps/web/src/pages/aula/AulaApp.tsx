@@ -1,0 +1,120 @@
+// Aula — education space: organizations, classes, assignments and
+// submissions, backed by the /api/v1 education endpoints.
+
+import { useEffect, useState } from 'react'
+import { Link, NavLink, Route, Routes, useNavigate } from 'react-router-dom'
+import { GraduationCap, Loader2, LogOut, Moon, Sun } from 'lucide-react'
+import { AuthModal } from '../../components/AuthModal'
+import { useAuth } from '../../context/AuthContext'
+import { useTheme } from '../graphlabs/useTheme'
+import { AssignmentPage } from './AssignmentPage'
+import { ClassPage } from './ClassPage'
+import { HomePage } from './HomePage'
+import { OrganizationPage } from './OrganizationPage'
+import { Button } from './ui'
+
+export function AulaApp() {
+  const { user, loading, signOut } = useAuth()
+  const [theme, toggleTheme] = useTheme()
+  const [authOpen, setAuthOpen] = useState(false)
+  const navigate = useNavigate()
+
+  useEffect(() => {
+    document.title = 'Aula — EPITAPH STUDIOS'
+  }, [])
+
+  return (
+    <div data-theme={theme} className="epitaph-landing min-h-dvh flex flex-col">
+      <header className="sticky top-0 z-40 border-b border-stone-200/80 dark:border-white/10 bg-[var(--bg-color)]/85 backdrop-blur-md">
+        <div className="mx-auto max-w-6xl flex items-center justify-between gap-3 px-4 md:px-6 h-14">
+          <div className="flex items-center gap-3 min-w-0">
+            <Link to="/" className="text-xs font-semibold uppercase tracking-tighter text-stone-900 dark:text-stone-100 hidden sm:inline">
+              Epitaph
+            </Link>
+            <NavLink
+              to="/apps/aula/espace"
+              end
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#F5E5AD]/70 dark:bg-[#F5E5AD]/20 border border-[#E8CF6E]/70 dark:border-[#F5E5AD]/30 text-stone-900 dark:text-[#F5E5AD] text-xs font-semibold"
+            >
+              <GraduationCap size={13} /> Aula
+            </NavLink>
+          </div>
+          <div className="flex items-center gap-2">
+            {user && <span className="hidden md:inline text-xs text-stone-500 dark:text-stone-400 truncate max-w-48">{user.displayName}</span>}
+            <button
+              type="button"
+              onClick={toggleTheme}
+              aria-label={theme === 'dark' ? 'Activer le mode clair' : 'Activer le mode sombre'}
+              className="w-8 h-8 rounded-full border border-stone-300/70 dark:border-white/15 flex items-center justify-center text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-white/10"
+            >
+              {theme === 'dark' ? <Sun size={14} /> : <Moon size={14} />}
+            </button>
+            {user && (
+              <button
+                type="button"
+                onClick={() => void signOut()}
+                aria-label="Se déconnecter"
+                title="Se déconnecter"
+                className="w-8 h-8 rounded-full border border-stone-300/70 dark:border-white/15 flex items-center justify-center text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-white/10"
+              >
+                <LogOut size={14} />
+              </button>
+            )}
+          </div>
+        </div>
+      </header>
+
+      <main className="flex-1 w-full mx-auto max-w-6xl px-4 md:px-6 py-8">
+        {loading ? (
+          <p role="status" className="flex items-center gap-2 text-sm text-stone-500">
+            <Loader2 size={16} className="animate-spin" /> Vérification de la session…
+          </p>
+        ) : !user ? (
+          <SignInGate onSignIn={() => setAuthOpen(true)} />
+        ) : (
+          <Routes>
+            <Route index element={<HomePage />} />
+            <Route path="organisations/:id" element={<OrganizationPage />} />
+            <Route path="classes/:id" element={<ClassPage />} />
+            <Route path="devoirs/:id" element={<AssignmentPage />} />
+            <Route path="*" element={<HomePage />} />
+          </Routes>
+        )}
+      </main>
+
+      <AuthModal
+        open={authOpen}
+        initialMode="login"
+        onClose={() => setAuthOpen(false)}
+        onSuccess={() => setAuthOpen(false)}
+        onContinueLocal={() => {
+          setAuthOpen(false)
+          navigate('/app')
+        }}
+      />
+    </div>
+  )
+}
+
+function SignInGate({ onSignIn }: { onSignIn: () => void }) {
+  return (
+    <div className="max-w-xl mx-auto text-center py-16 flex flex-col items-center gap-5">
+      <span className="w-14 h-14 rounded-2xl bg-[#F5E5AD] text-stone-900 flex items-center justify-center shadow-sm">
+        <GraduationCap size={26} />
+      </span>
+      <h1 className="text-4xl md:text-5xl font-semibold tracking-tighter">Votre espace Aula</h1>
+      <p className="text-stone-600 dark:text-stone-400">
+        Classes, devoirs, rendus et corrections. Connectez-vous pour retrouver vos classes, ou pour en rejoindre une avec le code
+        donné par votre enseignant·e.
+      </p>
+      <div className="flex gap-2">
+        <Button variant="primary" onClick={onSignIn}>
+          Se connecter
+        </Button>
+        <Link to="/apps/aula" className="btn-secondary dark:text-stone-900 rounded-xl px-3.5 py-2 text-sm font-medium">
+          Découvrir Aula
+        </Link>
+      </div>
+    </div>
+  )
+}

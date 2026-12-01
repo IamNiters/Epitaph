@@ -33,13 +33,13 @@ const COLUMNS: &str = "id, project_id, name, width, height, content_size,
     content_key IS NOT NULL AS has_content, thumbnail_key IS NOT NULL AS has_thumbnail,
     created_at, updated_at";
 
-pub async fn list(db: &PgPool, owner: Uuid, project_id: Uuid) -> AppResult<Vec<Document>> {
+/// Documents of a project; the caller checks read access to the project
+/// (owner, or teacher reviewing a submission).
+pub async fn list(db: &PgPool, project_id: Uuid) -> AppResult<Vec<Document>> {
     Ok(sqlx::query_as(&format!(
-        "SELECT {COLUMNS} FROM documents WHERE project_id = $1 AND owner_id = $2
-         ORDER BY updated_at DESC"
+        "SELECT {COLUMNS} FROM documents WHERE project_id = $1 ORDER BY updated_at DESC"
     ))
     .bind(project_id)
-    .bind(owner)
     .fetch_all(db)
     .await?)
 }
@@ -61,6 +61,22 @@ pub async fn keys(db: &PgPool, owner: Uuid, id: Uuid) -> AppResult<Keys> {
     )
     .bind(id)
     .bind(owner)
+    .fetch_optional(db)
+    .await?
+    .ok_or(AppError::NotFound)
+}
+
+/// Storage keys for read access: the owner, or a teacher who can read the
+/// project through a submission.
+pub async fn keys_readable(db: &PgPool, user: Uuid, id: Uuid) -> AppResult<Keys> {
+    sqlx::query_as(&format!(
+        "SELECT d.content_key, d.thumbnail_key FROM documents d
+         JOIN projects p ON p.id = d.project_id
+         WHERE d.id = $1 AND {}",
+        crate::modules::projects::can_read(2)
+    ))
+    .bind(id)
+    .bind(user)
     .fetch_optional(db)
     .await?
     .ok_or(AppError::NotFound)

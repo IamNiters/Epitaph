@@ -1,0 +1,181 @@
+import { useState, type FormEvent } from 'react'
+import { Link, useNavigate } from 'react-router-dom'
+import { Archive, Building2, ChevronRight, KeyRound, Plus, Users } from 'lucide-react'
+import { useAuth } from '../../context/AuthContext'
+import { createOrganization, joinClass, listClasses, listOrganizations, type Classroom } from '../../api/education'
+import { Badge, Button, Card, Empty, ErrorNote, Field, Loading, Modal, ROLE_LABELS, SectionTitle, useAction, useLoad } from './ui'
+
+export function HomePage() {
+  const { user } = useAuth()
+  const navigate = useNavigate()
+  const classes = useLoad(() => listClasses(), [])
+  const orgs = useLoad(() => listOrganizations(), [])
+  const [showArchived, setShowArchived] = useState(false)
+
+  const [code, setCode] = useState('')
+  const join = useAction()
+  const onJoin = async (e: FormEvent) => {
+    e.preventDefault()
+    let joined: Classroom | null = null
+    const ok = await join.run(async () => {
+      joined = await joinClass(code.replace(/[^A-Z0-9]/g, ''))
+    })
+    if (ok && joined) navigate(`/apps/aula/espace/classes/${(joined as Classroom).id}`)
+  }
+
+  const [orgOpen, setOrgOpen] = useState(false)
+  const [orgName, setOrgName] = useState('')
+  const createOrg = useAction()
+  const onCreateOrg = async () => {
+    let id = ''
+    const ok = await createOrg.run(async () => {
+      id = (await createOrganization(orgName.trim())).id
+    })
+    if (ok) navigate(`/apps/aula/espace/organisations/${id}`)
+  }
+
+  const all = classes.data ?? []
+  const visible = all.filter((c) => showArchived || !c.archived)
+  const archivedCount = all.filter((c) => c.archived).length
+  const teaching = all.some((c) => c.myRole === 'teacher') || (orgs.data ?? []).some((o) => o.myRole !== 'student')
+
+  return (
+    <div className="flex flex-col gap-10">
+      <section className="flex flex-col gap-2">
+        <p className="text-xs font-semibold uppercase tracking-wide text-stone-500">Aula · Espace éducatif</p>
+        <h1 className="text-4xl md:text-5xl font-semibold tracking-tighter">Bonjour {user?.displayName}</h1>
+        <p className="text-stone-600 dark:text-stone-400 max-w-2xl">
+          {teaching
+            ? 'Suivez vos classes, publiez des devoirs et corrigez les rendus de vos élèves.'
+            : 'Retrouvez vos classes, vos devoirs et les retours de vos enseignant·es.'}
+        </p>
+      </section>
+
+      <div className="grid gap-4 md:grid-cols-2">
+        <Card className="p-5">
+          <form onSubmit={onJoin} className="flex flex-col gap-3">
+            <div className="flex items-center gap-2 font-semibold">
+              <KeyRound size={16} /> Rejoindre une classe
+            </div>
+            <p className="text-sm text-stone-500 dark:text-stone-400">Saisissez le code communiqué par votre enseignant·e.</p>
+            <div className="flex gap-2">
+              <input
+                value={code}
+                onChange={(e) => setCode(e.target.value.toUpperCase())}
+                placeholder="Ex. 7KQ2MP9X"
+                aria-label="Code de la classe"
+                required
+                className="flex-1 min-w-0 rounded-xl border border-stone-300/80 dark:border-white/15 bg-white/80 dark:bg-white/5 px-3 py-2 text-sm font-mono tracking-widest focus:outline-none focus:ring-2 focus:ring-[#E8CF6E]/70"
+              />
+              <Button type="submit" variant="primary" pending={join.pending}>
+                Rejoindre
+              </Button>
+            </div>
+            <ErrorNote message={join.error} />
+          </form>
+        </Card>
+        <Card className="p-5 flex flex-col gap-3">
+          <div className="flex items-center gap-2 font-semibold">
+            <Building2 size={16} /> Créer un établissement
+          </div>
+          <p className="text-sm text-stone-500 dark:text-stone-400">
+            École, département ou atelier : l’établissement regroupe vos enseignant·es et vos classes. Vous en serez propriétaire.
+          </p>
+          <div>
+            <Button onClick={() => setOrgOpen(true)}>
+              <Plus size={14} /> Nouvel établissement
+            </Button>
+          </div>
+        </Card>
+      </div>
+
+      <section>
+        <SectionTitle
+          action={
+            archivedCount > 0 && (
+              <Button variant="ghost" onClick={() => setShowArchived((v) => !v)}>
+                <Archive size={14} /> {showArchived ? 'Masquer les archives' : `Archives (${archivedCount})`}
+              </Button>
+            )
+          }
+        >
+          Mes classes
+        </SectionTitle>
+        {classes.loading && !classes.data ? (
+          <Loading />
+        ) : classes.error ? (
+          <ErrorNote message={classes.error} />
+        ) : visible.length === 0 ? (
+          <Empty>Aucune classe pour l’instant. Rejoignez-en une avec un code, ou créez-la depuis un établissement.</Empty>
+        ) : (
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {visible.map((c) => (
+              <Link key={c.id} to={`/apps/aula/espace/classes/${c.id}`} className="group">
+                <Card className="p-4 h-full flex flex-col gap-3 transition-transform group-hover:-translate-y-0.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <h3 className="font-semibold tracking-tight truncate">{c.name}</h3>
+                      <p className="text-xs text-stone-500 truncate">{c.organizationName}</p>
+                    </div>
+                    <Badge tone={c.myRole === 'teacher' ? 'accent' : 'neutral'}>{ROLE_LABELS[c.myRole]}</Badge>
+                  </div>
+                  {c.description && <p className="text-sm text-stone-600 dark:text-stone-400 line-clamp-2">{c.description}</p>}
+                  <div className="mt-auto flex items-center justify-between text-xs text-stone-500">
+                    <span className="inline-flex items-center gap-1">
+                      <Users size={13} /> {c.studentCount} élève{c.studentCount > 1 ? 's' : ''}
+                    </span>
+                    {c.archived ? <Badge>Archivée</Badge> : <ChevronRight size={15} />}
+                  </div>
+                </Card>
+              </Link>
+            ))}
+          </div>
+        )}
+      </section>
+
+      <section>
+        <SectionTitle>Mes établissements</SectionTitle>
+        {orgs.loading && !orgs.data ? (
+          <Loading />
+        ) : orgs.error ? (
+          <ErrorNote message={orgs.error} />
+        ) : (orgs.data ?? []).length === 0 ? (
+          <Empty>Vous ne faites partie d’aucun établissement.</Empty>
+        ) : (
+          <Card className="divide-y divide-stone-200/80 dark:divide-white/10">
+            {(orgs.data ?? []).map((o) => (
+              <Link
+                key={o.id}
+                to={`/apps/aula/espace/organisations/${o.id}`}
+                className="flex items-center justify-between gap-3 px-4 py-3 hover:bg-stone-900/[0.03] dark:hover:bg-white/5 first:rounded-t-2xl last:rounded-b-2xl"
+              >
+                <div className="min-w-0">
+                  <p className="font-medium truncate">{o.name}</p>
+                  <p className="text-xs text-stone-500">
+                    {o.classCount} classe{o.classCount > 1 ? 's' : ''} · {o.memberCount} membre{o.memberCount > 1 ? 's' : ''}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <Badge tone={o.myRole === 'student' ? 'neutral' : 'accent'}>{ROLE_LABELS[o.myRole]}</Badge>
+                  <ChevronRight size={15} className="text-stone-400" />
+                </div>
+              </Link>
+            ))}
+          </Card>
+        )}
+      </section>
+
+      <Modal
+        title="Nouvel établissement"
+        open={orgOpen}
+        onClose={() => setOrgOpen(false)}
+        onSubmit={onCreateOrg}
+        submitLabel="Créer"
+        pending={createOrg.pending}
+        error={createOrg.error}
+      >
+        <Field label="Nom" value={orgName} onChange={setOrgName} placeholder="École de design de Lyon" required maxLength={120} autoFocus />
+      </Modal>
+    </div>
+  )
+}

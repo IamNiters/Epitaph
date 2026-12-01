@@ -49,8 +49,8 @@ pub async fn list(
     auth: AuthUser,
     Path(project_id): Path<Uuid>,
 ) -> AppResult<Json<Vec<documents::Document>>> {
-    projects::ensure_owned(&state.db, auth.id, project_id).await?;
-    Ok(Json(documents::list(&state.db, auth.id, project_id).await?))
+    projects::ensure_readable(&state.db, auth.id, project_id).await?;
+    Ok(Json(documents::list(&state.db, project_id).await?))
 }
 
 /// `POST /api/v1/projects/{id}/documents` — empty document (content comes with PUT /content).
@@ -224,12 +224,13 @@ pub async fn get_content(
     stream(&state, keys.content_key, "application/json").await
 }
 
-/// `GET /api/v1/documents/{id}/thumbnail`
+/// `GET /api/v1/documents/{id}/thumbnail` — also readable by a teacher
+/// reviewing the project.
 pub async fn get_thumbnail(
     State(state): State<AppState>,
     auth: AuthUser,
     Path(id): Path<Uuid>,
 ) -> AppResult<Response> {
-    let keys = documents::keys(&state.db, auth.id, id).await?;
+    let keys = documents::keys_readable(&state.db, auth.id, id).await?;
     stream(&state, keys.thumbnail_key, "image/png").await
 }

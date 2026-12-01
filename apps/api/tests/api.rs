@@ -806,6 +806,49 @@ async fn classroom_flow(db: PgPool) {
             .bytes,
         PNG
     );
+
+    // Layer documents of the submitted project: listing and thumbnails only.
+    let doc = id(&app
+        .post(
+            &format!("/api/v1/projects/{project}/documents"),
+            &student,
+            json!({"name": "Affiche", "width": 10, "height": 10}),
+        )
+        .await
+        .json());
+    let thumb = Request::put(format!("/api/v1/documents/{doc}/thumbnail"))
+        .header(header::COOKIE, &student)
+        .header(header::CONTENT_TYPE, "image/png")
+        .body(Body::from(PNG.to_vec()))
+        .unwrap();
+    assert_eq!(app.send(thumb).await.status, StatusCode::NO_CONTENT);
+    let docs = app
+        .get(&format!("/api/v1/projects/{project}/documents"), &teacher)
+        .await;
+    assert_eq!(docs.status, StatusCode::OK);
+    assert_eq!(docs.json().as_array().unwrap().len(), 1);
+    assert_eq!(
+        app.get(&format!("/api/v1/documents/{doc}/thumbnail"), &teacher)
+            .await
+            .bytes,
+        PNG
+    );
+    for path in [
+        format!("/api/v1/documents/{doc}/content"),
+        format!("/api/v1/documents/{doc}"),
+    ] {
+        assert_eq!(app.get(&path, &teacher).await.status, StatusCode::NOT_FOUND);
+    }
+    for path in [
+        format!("/api/v1/projects/{project}/documents"),
+        format!("/api/v1/documents/{doc}/thumbnail"),
+    ] {
+        assert_eq!(
+            app.get(&path, &outsider).await.status,
+            StatusCode::NOT_FOUND
+        );
+    }
+
     let edit = app
         .call(
             Method::PATCH,

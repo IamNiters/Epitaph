@@ -9,6 +9,8 @@ interface AppPreviewPageProps {
   description: string
   accent: string
   capabilities: string[]
+  /** When the app is usable: primary button target and label. */
+  launch?: { to: string; label: string }
 }
 
 export function AppPreviewPage({
@@ -18,6 +20,7 @@ export function AppPreviewPage({
   description,
   accent,
   capabilities,
+  launch,
 }: AppPreviewPageProps) {
   useEffect(() => {
     document.title = `${appName} — EPITAPH STUDIOS (Aperçu)`
@@ -102,18 +105,19 @@ export function AppPreviewPage({
             <div className="rounded-2xl bg-stone-50 border border-stone-200/80 p-4 mb-8 flex items-start gap-3 text-xs text-stone-600 leading-relaxed">
               <Sparkles size={16} className="text-stone-500 shrink-0 mt-0.5" />
               <p>
-                <strong>État d&apos;avancement :</strong> {appName} est actuellement en préparation
-                au sein de l&apos;écosystème EPITAPH STUDIOS. Vous pouvez dès maintenant tester le
-                prototype d&apos;atelier créatif local ou revenir à la présentation complète.
+                <strong>État d&apos;avancement :</strong>{' '}
+                {launch
+                  ? `une première version de ${appName} est disponible : elle couvre une partie des fonctionnalités présentées ici.`
+                  : `${appName} est actuellement en préparation au sein de l’écosystème EPITAPH STUDIOS. Vous pouvez dès maintenant tester le prototype d’atelier créatif local ou revenir à la présentation complète.`}
               </p>
             </div>
 
             <div className="flex flex-wrap items-center gap-3.5">
               <Link
-                to="/app"
+                to={launch?.to ?? '/app'}
                 className="btn-primary px-7 py-3.5 rounded-full text-sm font-medium inline-flex items-center gap-2"
               >
-                Ouvrir l&apos;atelier local
+                {launch?.label ?? 'Ouvrir l’atelier local'}
                 <ArrowRight size={16} />
               </Link>
               <Link

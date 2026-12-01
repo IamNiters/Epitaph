@@ -11,6 +11,7 @@ const LayerPage = lazy(() => import('./pages/LayerPage').then(({ LayerPage }) =>
 const GraphLabsPage = lazy(() => import('./pages/graphlabs/GraphLabsPage').then(({ GraphLabsPage }) => ({ default: GraphLabsPage })))
 const GraphLabsStudio = lazy(() => import('./pages/graphlabs/GraphLabsStudio').then(({ GraphLabsStudio }) => ({ default: GraphLabsStudio })))
 const LayerStudio = lazy(() => import('./pages/layer-studio/LayerStudio').then(({ LayerStudio }) => ({ default: LayerStudio })))
+const AulaApp = lazy(() => import('./pages/aula/AulaApp').then(({ AulaApp }) => ({ default: AulaApp })))
 const DesignSystem = lazy(() => import('./design-system'))
 
 export function App() {
@@ -98,6 +99,7 @@ export function App() {
               />
             }
           />
+          <Route path="/apps/aula/espace/*" element={<Suspense fallback={<p role="status">Chargement d’Aula…</p>}><AulaApp /></Suspense>} />
           <Route
             path="/apps/aula"
             element={
@@ -112,6 +114,7 @@ export function App() {
                   'Parcours pédagogiques',
                   'Projets & évaluations',
                 ]}
+                launch={{ to: '/apps/aula/espace', label: 'Ouvrir mon espace Aula' }}
               />
             }
           />
