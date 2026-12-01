@@ -1,5 +1,7 @@
 mod auth;
+mod battles;
 mod catalog;
+mod chat;
 mod documents;
 mod education;
 mod generations;
@@ -46,7 +48,11 @@ pub fn router(state: AppState) -> Router {
                 DefaultBodyLimit::max(state.config.max_upload_bytes + 1024 * 1024),
             ),
         )
-        .route("/media/{id}", get(media::get).delete(media::delete))
+        .route("/media", get(media::list_mine))
+        .route(
+            "/media/{id}",
+            get(media::get).patch(media::update).delete(media::delete),
+        )
         // Layer studio documents
         .route(
             "/projects/{id}/documents",
@@ -84,6 +90,23 @@ pub fn router(state: AppState) -> Router {
             get(generations::list).post(generations::create),
         )
         .route("/generations/{id}", get(generations::get))
+        // AI Studio right-sidebar chat
+        .route(
+            "/chat/messages",
+            get(chat::list).post(chat::send).delete(chat::clear),
+        )
+        // Class galleries & Battle Prompt
+        .route("/classes/{id}/gallery", get(media::class_gallery))
+        .route(
+            "/classes/{id}/battles",
+            get(battles::list).post(battles::create),
+        )
+        .route("/battles/{id}/entries", post(battles::submit_entry))
+        .route(
+            "/battles/{id}/status",
+            axum::routing::patch(battles::update_status),
+        )
+        .route("/battles/{id}/vote", post(battles::vote))
         // Education spaces
         .route(
             "/organizations",

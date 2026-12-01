@@ -5,15 +5,52 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use futures::TryStreamExt;
+use serde::Deserialize;
 use uuid::Uuid;
 
 use crate::{
     auth::AuthUser,
     error::{AppError, AppResult},
     extract::{Json, Path},
-    modules::{media, projects},
+    modules::{education, media, projects},
     state::AppState,
 };
+
+/// `GET /api/v1/media` — all media owned by the caller across all projects.
+pub async fn list_mine(
+    State(state): State<AppState>,
+    auth: AuthUser,
+) -> AppResult<Json<Vec<media::Media>>> {
+    Ok(Json(media::list_for_owner(&state.db, auth.id).await?))
+}
+
+/// `GET /api/v1/classes/{id}/gallery` — classmates and their public galleries.
+pub async fn class_gallery(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(class_id): Path<Uuid>,
+) -> AppResult<Json<Vec<media::ClassmateGallery>>> {
+    education::require_class_member(&state.db, class_id, auth.id).await?;
+    Ok(Json(media::list_class_galleries(&state.db, class_id).await?))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateMediaBody {
+    is_public: bool,
+}
+
+/// `PATCH /api/v1/media/{id}` — owner toggles visibility of one media item.
+pub async fn update(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(id): Path<Uuid>,
+    Json(body): Json<UpdateMediaBody>,
+) -> AppResult<Json<media::Media>> {
+    Ok(Json(
+        media::set_visibility(&state.db, auth.id, id, body.is_public).await?,
+    ))
+}
 
 /// `GET /api/v1/projects/{id}/media`
 pub async fn list(

@@ -1,32 +1,30 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import {
   ArrowLeft,
   Check,
   CloudOff,
-  FolderPlus,
   Loader2,
-  LogOut,
+  MessageSquare,
   Moon,
   PanelLeft,
   Play,
   Plus,
   Sparkles,
   Sun,
-  Upload,
-  Workflow as WorkflowIcon,
 } from 'lucide-react'
-import { isApiError } from '../../api/client'
+import { isApiError, type UpdateProfilePayload, type User } from '../../api/client'
+import { listClasses, type Classroom } from '../../api/education'
 import {
   createProject,
   createWorkflow,
   fetchCatalog,
   fetchGeneration,
   fetchWorkflow,
-  listMedia,
+  listAllMedia,
+  listClassBattles,
   listProjects,
   listWorkflows,
-  mediaUrl,
   saveWorkflow,
   startGeneration,
   uploadMedia,
@@ -35,24 +33,41 @@ import {
   type Project,
   type WorkflowSummary,
 } from '../../api/studio'
-import { defaults, previewStyle, readWorkspacePreview } from '../../design-theme'
-import { GraphLabsDemo } from './GraphLabsDemo'
-import '../../styles/graphlabs-studio.css'
 import { AuthModal } from '../../components/AuthModal'
 import { useAuth } from '../../context/AuthContext'
+import { defaults, previewStyle, readWorkspacePreview } from '../../design-theme'
+import '../../styles/graphlabs-studio.css'
+import { defaultOptions, normalizeGraph, promptFor, starterGraph, uid, updateNode, type Graph, type GraphNode } from './graph'
 import { GraphCanvas } from './GraphCanvas'
-import { normalizeGraph, promptFor, starterGraph, updateNode, type Graph, type GraphNode } from './graph'
+import { GraphLabsDemo } from './GraphLabsDemo'
 import { useTheme } from './useTheme'
+import { AiChatSidebar } from './views/AiChatSidebar'
+import { BattlePromptView } from './views/BattlePromptView'
+import { ClasseView } from './views/ClasseView'
+import { DashboardView } from './views/DashboardView'
+import { GalerieView } from './views/GalerieView'
+import { GraphLabsSidebar, type GraphLabsSectionId } from './views/GraphLabsSidebar'
+import { ParametresView, type ModelPreferences } from './views/ParametresView'
+import { RendusView } from './views/RendusView'
 
 type SaveState = 'idle' | 'saving' | 'saved' | 'error'
 
 const POLL_MS = 3000
 const AUTOSAVE_MS = 900
+const VALID_SECTIONS = new Set<GraphLabsSectionId>([
+  'dashboard',
+  'classe',
+  'studio',
+  'galerie',
+  'rendus',
+  'battle',
+  'parametres',
+])
 
 const errorMessage = (err: unknown) => (err instanceof Error ? err.message : 'Une erreur est survenue.')
 
 export function GraphLabsStudio() {
-  const { user, loading, signOut } = useAuth()
+  const { user, loading, signOut, updateProfile } = useAuth()
   const navigate = useNavigate()
   const location = useLocation()
   const demo = new URLSearchParams(location.search).get('mode') === 'demo'
@@ -68,9 +83,17 @@ export function GraphLabsStudio() {
   }, [])
 
   return (
-    <div data-theme={mode} style={previewStyle(preview?.theme ?? defaults, mode)} className="epitaph-landing gl-studio h-dvh flex flex-col overflow-hidden">
+    <div
+      data-theme={mode}
+      style={previewStyle(preview?.theme ?? defaults, mode)}
+      className="epitaph-landing gl-studio h-dvh flex flex-col overflow-hidden"
+    >
       {demo ? (
-        <GraphLabsDemo key={location.key} prompt={example} themeButton={<ThemeButton theme={mode} toggleTheme={changeTheme} />} />
+        <GraphLabsDemo
+          key={location.key}
+          prompt={example}
+          themeButton={<ThemeButton theme={mode} toggleTheme={changeTheme} />}
+        />
       ) : loading ? (
         <div className="flex-1 flex items-center justify-center text-sm text-stone-500" role="status">
           <Loader2 size={16} className="animate-spin mr-2" /> Vérification de la session…
@@ -78,7 +101,13 @@ export function GraphLabsStudio() {
       ) : !user ? (
         <SignInGate theme={mode} toggleTheme={changeTheme} onSignIn={() => setAuthOpen(true)} />
       ) : (
-        <Studio theme={mode} toggleTheme={changeTheme} userName={user.displayName} onSignOut={signOut} />
+        <Studio
+          theme={mode}
+          toggleTheme={changeTheme}
+          user={user}
+          onSignOut={signOut}
+          onUpdateProfile={updateProfile}
+        />
       )}
       <AuthModal
         open={authOpen}
@@ -128,7 +157,10 @@ function SignInGate({
   return (
     <>
       <header className="flex items-center justify-between px-5 py-4">
-        <Link to="/apps/graphlabs" className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-tighter text-stone-900 dark:text-stone-100">
+        <Link
+          to="/apps/graphlabs"
+          className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-tighter text-stone-900 dark:text-stone-100"
+        >
           <ArrowLeft size={15} /> GraphLabs
         </Link>
         <ThemeButton theme={theme} toggleTheme={toggleTheme} />
@@ -139,16 +171,23 @@ function SignInGate({
             <BrandPill />
           </div>
           <h1 className="text-3xl font-medium tracking-tighter text-stone-900 dark:text-stone-50 mb-3">
-            Connectez-vous pour ouvrir le studio
+            Connectez-vous pour ouvrir GraphLabs
           </h1>
           <p className="text-sm text-stone-500 dark:text-stone-400 mb-7 leading-relaxed">
-            Retrouvez vos projets et vos workflows dans votre espace EPITAPH.
+            Accédez à votre Dashboard, AI Studio avec Chat IA, galeries de classe, rendus et Battle Prompt.
           </p>
-          <button type="button" onClick={onSignIn} className="btn-primary px-7 py-3.5 rounded-full text-sm font-medium">
+          <button
+            type="button"
+            onClick={onSignIn}
+            className="btn-primary px-7 py-3.5 rounded-full text-sm font-medium"
+          >
             Se connecter
           </button>
           <div className="mt-3">
-            <Link to="/apps/graphlabs/studio?mode=demo" className="btn-secondary inline-flex px-6 py-3 rounded-full text-sm font-medium">
+            <Link
+              to="/apps/graphlabs/studio?mode=demo"
+              className="btn-secondary inline-flex px-6 py-3 rounded-full text-sm font-medium"
+            >
               Essayer sans compte
             </Link>
           </div>
@@ -161,15 +200,20 @@ function SignInGate({
 function Studio({
   theme,
   toggleTheme,
-  userName,
+  user,
   onSignOut,
+  onUpdateProfile,
 }: {
   theme: string
   toggleTheme?: () => void
-  userName: string
+  user: User
   onSignOut: () => Promise<void>
+  onUpdateProfile: (patch: UpdateProfilePayload) => Promise<User>
 }) {
   const [params, setParams] = useSearchParams()
+  const rawTab = params.get('tab') as GraphLabsSectionId | null
+  const activeSection: GraphLabsSectionId =
+    rawTab && VALID_SECTIONS.has(rawTab) ? rawTab : 'dashboard'
   const projectId = params.get('project')
   const workflowId = params.get('workflow')
 
@@ -177,13 +221,18 @@ function Studio({
   const [provider, setProvider] = useState<string | null>(null)
   const [projects, setProjects] = useState<Project[]>([])
   const [workflows, setWorkflows] = useState<WorkflowSummary[]>([])
-  const [media, setMedia] = useState<Media[]>([])
+  const [allMedia, setAllMedia] = useState<Media[]>([])
+  const [classes, setClasses] = useState<Classroom[]>([])
+  const [activeBattleCount, setActiveBattleCount] = useState(0)
   const [graph, setGraph] = useState<Graph | null>(null)
   const [name, setName] = useState('')
   const [saveState, setSaveState] = useState<SaveState>('idle')
   const [error, setError] = useState<string | null>(null)
-  const [sidebarOpen, setSidebarOpen] = useState(false)
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false)
+  const [chatOpen, setChatOpen] = useState(true)
   const [uploading, setUploading] = useState(false)
+  const [galleryFolderFilter, setGalleryFolderFilter] = useState<string | null>(null)
 
   const dirty = useRef(false)
   const pendingSave = useRef<Promise<boolean> | null>(null)
@@ -192,22 +241,38 @@ function Studio({
   const nameRef = useRef(name)
   nameRef.current = name
 
-  const select = useCallback(
-    (project: string | null, workflow: string | null) => {
-      const next = new URLSearchParams()
-      if (project) next.set('project', project)
-      if (workflow) next.set('workflow', workflow)
-      setParams(next, { replace: true })
-    },
-    [setParams],
+  const preferredModels: ModelPreferences = useMemo(
+    () => ({
+      image: user.defaultImageModel ?? 'flux-kontext-pro',
+      video: user.defaultVideoModel ?? 'veo3-fast',
+      upscale: user.defaultUpscaleModel ?? 'image-upscale',
+    }),
+    [user.defaultImageModel, user.defaultVideoModel, user.defaultUpscaleModel],
   )
 
-  // One-time bootstraps are shared promises so React StrictMode's double
-  // effect run never creates two projects / two starter workflows.
+  const galleryPublic = user.galleryPublic ?? true
+
+  const updateUrl = useCallback(
+    (patch: { tab?: GraphLabsSectionId; project?: string | null; workflow?: string | null }) => {
+      const next = new URLSearchParams(params)
+      if (patch.tab !== undefined) next.set('tab', patch.tab)
+      if (patch.project !== undefined) {
+        if (patch.project) next.set('project', patch.project)
+        else next.delete('project')
+      }
+      if (patch.workflow !== undefined) {
+        if (patch.workflow) next.set('workflow', patch.workflow)
+        else next.delete('workflow')
+      }
+      setParams(next, { replace: true })
+    },
+    [params, setParams],
+  )
+
   const projectsBoot = useRef<Promise<Project[]> | null>(null)
   const workflowsBoot = useRef(new Map<string, Promise<WorkflowSummary[]>>())
 
-  // Catalog + projects (first visit: create a project automatically).
+  // Bootstrap catalog, projects, all user media, classes & active battle count.
   useEffect(() => {
     fetchCatalog()
       .then((c) => {
@@ -215,23 +280,40 @@ function Studio({
         setProvider(c.provider)
       })
       .catch((e) => setError(errorMessage(e)))
+
+    listAllMedia()
+      .then(setAllMedia)
+      .catch(() => {})
+
+    listClasses()
+      .then((clsList) => {
+        setClasses(clsList)
+        if (clsList[0]) {
+          listClassBattles(clsList[0].id)
+            .then((b) => setActiveBattleCount(b.filter((x) => x.status !== 'finished').length))
+            .catch(() => {})
+        }
+      })
+      .catch(() => {})
+
     projectsBoot.current ??= listProjects().then(async (list) =>
       list.length > 0 ? list : [await createProject('Projet GraphLabs')],
     )
     projectsBoot.current
       .then((list) => {
         setProjects(list)
-        if (!projectId || !list.some((p) => p.id === projectId)) select(list[0].id, null)
+        if (!projectId || !list.some((p) => p.id === projectId)) {
+          updateUrl({ project: list[0].id, workflow: null })
+        }
       })
       .catch((e) => setError(errorMessage(e)))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  // Workflows + media of the selected project (first visit: starter workflow).
+  // Workflows of selected project.
   useEffect(() => {
     if (!projectId || catalog.length === 0) return
     let active = true
-    listMedia(projectId).then((m) => active && setMedia(m)).catch(() => {})
     const boot = workflowsBoot.current
     if (!boot.has(projectId)) {
       boot.set(
@@ -244,11 +326,12 @@ function Studio({
     boot
       .get(projectId)!
       .then((list) => {
-        // Later visits of the project re-read the list (it may have grown).
         boot.delete(projectId)
         if (!active) return
         setWorkflows(list)
-        if (!workflowId || !list.some((w) => w.id === workflowId)) select(projectId, list[0].id)
+        if (!workflowId || !list.some((w) => w.id === workflowId)) {
+          updateUrl({ project: projectId, workflow: list[0].id })
+        }
       })
       .catch((e) => active && setError(errorMessage(e)))
     return () => {
@@ -257,7 +340,7 @@ function Studio({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectId, catalog.length])
 
-  // Open the selected workflow.
+  // Open selected workflow.
   useEffect(() => {
     if (!projectId || !workflowId) return
     let active = true
@@ -276,7 +359,7 @@ function Studio({
     }
   }, [projectId, workflowId])
 
-  // Autosave (debounced) of the graph and its name.
+  // Autosave
   const persist = useCallback(async () => {
     if (pendingSave.current) {
       if (!(await pendingSave.current)) return false
@@ -284,16 +367,29 @@ function Studio({
     if (!projectId || !workflowId || !dirty.current) return true
     const save = async () => {
       while (dirty.current && graphRef.current) {
-        const graph = graphRef.current
+        const current = graphRef.current
         dirty.current = false
         setSaveState('saving')
         try {
-          const saved = await saveWorkflow(projectId, workflowId, graph, nameRef.current.trim() || undefined)
-          setWorkflows((list) => list.map((w) => (w.id === saved.id ? { ...w, name: saved.name, updatedAt: saved.updatedAt } : w)))
+          const saved = await saveWorkflow(
+            projectId,
+            workflowId,
+            current,
+            nameRef.current.trim() || undefined,
+          )
+          setWorkflows((list) =>
+            list.map((w) =>
+              w.id === saved.id ? { ...w, name: saved.name, updatedAt: saved.updatedAt } : w,
+            ),
+          )
         } catch (e) {
           dirty.current = true
           setSaveState('error')
-          setError(isApiError(e) && e.status === 401 ? 'Session expirée : reconnectez-vous.' : errorMessage(e))
+          setError(
+            isApiError(e) && e.status === 401
+              ? 'Session expirée : reconnectez-vous.'
+              : errorMessage(e),
+          )
           return false
         }
       }
@@ -314,17 +410,6 @@ function Studio({
     return () => window.clearTimeout(t)
   }, [graph, name, persist])
 
-  // Warn before leaving while the server has yet to confirm the save.
-  useEffect(() => {
-    const onLeave = (event: BeforeUnloadEvent) => {
-      if (!dirty.current && !pendingSave.current) return
-      event.preventDefault()
-      event.returnValue = true
-    }
-    window.addEventListener('beforeunload', onLeave)
-    return () => window.removeEventListener('beforeunload', onLeave)
-  }, [])
-
   const changeGraph = useCallback((next: Graph) => {
     dirty.current = true
     setGraph(next)
@@ -335,8 +420,7 @@ function Studio({
     setGraph((g) => (g ? updateNode(g, nodeId, patch) : g))
   }, [])
 
-  // --- Generation -----------------------------------------------------------------
-
+  // Generation
   const run = useCallback(
     async (nodeId: string) => {
       const g = graphRef.current
@@ -344,7 +428,9 @@ function Studio({
       if (!g || !node || node.type !== 'generate' || !projectId) return
       const prompt = promptFor(g, nodeId) ?? ''
       patchNode(nodeId, (n) =>
-        n.type === 'generate' ? { ...n, data: { ...n.data, status: 'queued', error: null, outputs: [] } } : n,
+        n.type === 'generate'
+          ? { ...n, data: { ...n.data, status: 'queued', error: null, outputs: [] } }
+          : n,
       )
       try {
         const job = await startGeneration({
@@ -354,11 +440,15 @@ function Studio({
           options: node.data.options,
         })
         patchNode(nodeId, (n) =>
-          n.type === 'generate' ? { ...n, data: { ...n.data, jobId: job.id, status: job.status, error: job.error } } : n,
+          n.type === 'generate'
+            ? { ...n, data: { ...n.data, jobId: job.id, status: job.status, error: job.error } }
+            : n,
         )
       } catch (e) {
         patchNode(nodeId, (n) =>
-          n.type === 'generate' ? { ...n, data: { ...n.data, status: 'failed', error: errorMessage(e) } } : n,
+          n.type === 'generate'
+            ? { ...n, data: { ...n.data, status: 'failed', error: errorMessage(e) } }
+            : n,
         )
       }
     },
@@ -372,9 +462,12 @@ function Studio({
       return Boolean(model?.available && (!model.promptRequired || promptFor(g, n.id)?.trim()))
     })
 
-  // Poll running jobs.
   const runningJobs = (graph?.nodes ?? [])
-    .flatMap((n) => (n.type === 'generate' && n.data.jobId && (n.data.status === 'running' || n.data.status === 'queued') ? [`${n.id}|${n.data.jobId}`] : []))
+    .flatMap((n) =>
+      n.type === 'generate' && n.data.jobId && (n.data.status === 'running' || n.data.status === 'queued')
+        ? [`${n.id}|${n.data.jobId}`]
+        : [],
+    )
     .join(',')
 
   useEffect(() => {
@@ -398,50 +491,73 @@ function Studio({
                 }
               : n,
           )
-          if (job.status === 'succeeded' && projectId) listMedia(projectId).then(setMedia).catch(() => {})
+          if (job.status === 'succeeded') {
+            listAllMedia().then(setAllMedia).catch(() => {})
+          }
         } catch {
-          // Transient error: try again on the next tick.
+          // Transient error
         }
       }
     }, POLL_MS)
     return () => window.clearInterval(t)
-  }, [runningJobs, patchNode, projectId])
+  }, [runningJobs, patchNode])
 
-  // --- Sidebar actions --------------------------------------------------------------
+  // Apply AI Chat suggested prompt straight into the first TEXT node in AI Studio
+  const handleApplyChatPrompt = useCallback(
+    (promptText: string) => {
+      const current = graphRef.current
+      if (!current) return
+      const textNode = current.nodes.find((n) => n.type === 'prompt')
+      if (textNode) {
+        patchNode(textNode.id, (n) =>
+          n.type === 'prompt' ? { ...n, data: { text: promptText } } : n,
+        )
+      } else {
+        const nextNode: GraphNode = {
+          id: uid('prompt'),
+          type: 'prompt',
+          label: 'TEXT #1',
+          position: { x: 120, y: 120 },
+          data: { text: promptText },
+        }
+        changeGraph({ ...current, nodes: [...current.nodes, nextNode] })
+      }
+    },
+    [patchNode, changeGraph],
+  )
 
-  async function newProject(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    const input = event.currentTarget.elements.namedItem('projectName') as HTMLInputElement
-    if (!input.value.trim()) return
-    try {
-      if (!(await persist())) return
-      const p = await createProject(input.value.trim())
-      setProjects((list) => [p, ...list])
-      input.value = ''
-      select(p.id, null)
-    } catch (e) {
-      setError(errorMessage(e))
-    }
+  const activePromptContext = useMemo(() => {
+    const node = graph?.nodes.find((n) => n.type === 'prompt')
+    return node && node.type === 'prompt' ? node.data.text : ''
+  }, [graph])
+
+  async function handleCreateProject(folderName: string) {
+    if (!(await persist())) return
+    const created = await createProject(folderName)
+    setProjects((list) => [created, ...list])
+    updateUrl({ project: created.id, workflow: null })
   }
 
-  async function newWorkflow() {
+  async function handleNewWorkflow() {
     if (!projectId) return
-    try {
-      if (!(await persist())) return
-      const wf = await createWorkflow(projectId, `Workflow ${workflows.length + 1}`, starterGraph(catalog))
-      setWorkflows((list) => [wf, ...list])
-      select(projectId, wf.id)
-    } catch (e) {
-      setError(errorMessage(e))
-    }
+    if (!(await persist())) return
+    const wf = await createWorkflow(
+      projectId,
+      `Workflow ${workflows.length + 1}`,
+      starterGraph(catalog),
+    )
+    setWorkflows((list) => [wf, ...list])
+    updateUrl({ project: projectId, workflow: wf.id, tab: 'studio' })
   }
 
-  async function upload(files: FileList | null) {
-    if (!projectId || !files?.length) return
+  async function handleUpload(files: FileList | null) {
+    const targetProject = galleryFolderFilter ?? projectId ?? projects[0]?.id
+    if (!targetProject || !files?.length) return
     setUploading(true)
     try {
-      for (const file of Array.from(files)) await uploadMedia(projectId, file)
-      setMedia(await listMedia(projectId))
+      for (const file of Array.from(files)) await uploadMedia(targetProject, file)
+      setAllMedia(await listAllMedia())
+      setProjects(await listProjects())
     } catch (e) {
       setError(errorMessage(e))
     } finally {
@@ -449,230 +565,285 @@ function Studio({
     }
   }
 
+  async function handleSaveProfile(patch: UpdateProfilePayload) {
+    const updated = await onUpdateProfile(patch)
+    // Apply newly chosen default models to idle generate nodes in the open graph
+    if (
+      graphRef.current &&
+      (patch.defaultImageModel || patch.defaultVideoModel || patch.defaultUpscaleModel)
+    ) {
+      const nextNodes = graphRef.current.nodes.map((n) => {
+        if (n.type !== 'generate') return n
+        if (n.data.status === 'running' || n.data.status === 'queued') return n
+        const chosenId =
+          n.data.kind === 'image'
+            ? updated.defaultImageModel
+            : n.data.kind === 'video'
+              ? updated.defaultVideoModel
+              : updated.defaultUpscaleModel
+        if (!chosenId || chosenId === n.data.model) return n
+        const spec = catalog.find((m) => m.id === chosenId)
+        if (!spec) return n
+        return { ...n, data: { ...n.data, model: spec.id, options: defaultOptions(spec) } }
+      })
+      changeGraph({ ...graphRef.current, nodes: nextNodes })
+    }
+  }
+
   const readyCount = graph ? runnable(graph).length : 0
 
   return (
-    <>
-      {/* Top bar */}
-      <header className="relative z-40 flex items-center justify-between gap-3 px-3 md:px-5 h-14 border-b border-stone-200/80 dark:border-white/10 bg-[var(--bg-color)]/80 backdrop-blur-md">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <button
-            type="button"
-            className="lg:hidden w-8 h-8 rounded-xl flex items-center justify-center text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-white/10"
-            aria-label="Afficher les projets"
-            aria-expanded={sidebarOpen}
-            onClick={() => setSidebarOpen((o) => !o)}
-          >
-            <PanelLeft size={16} />
-          </button>
-          <Link
-            to="/apps/graphlabs"
-            title="Présentation de GraphLabs"
-            className="hidden sm:inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-tighter text-stone-900 dark:text-stone-100 hover:opacity-75"
-          >
-            <ArrowLeft size={14} /> EPITAPH
-          </Link>
-          <BrandPill />
-          {graph && (
-            <input
-              aria-label="Nom du workflow"
-              value={name}
-              maxLength={120}
-              onChange={(e) => {
-                dirty.current = true
-                setName(e.target.value)
-              }}
-              className="min-w-0 w-40 md:w-64 bg-transparent text-sm font-medium tracking-tight text-stone-800 dark:text-stone-100 rounded-lg px-2 py-1 outline-none hover:bg-stone-100 dark:hover:bg-white/[0.06] focus:bg-stone-100 dark:focus:bg-white/[0.06]"
-            />
-          )}
-          <SaveBadge state={saveState} />
-          {saveState === 'error' && (
-            <button type="button" className="text-xs underline" onClick={() => void persist()}>Réessayer</button>
-          )}
-        </div>
+    <div className="flex-1 flex min-h-0 relative overflow-hidden">
+      {/* Left Navigation Sidebar (Trame-inspired structure in Epitaph design system) */}
+      <GraphLabsSidebar
+        activeSection={activeSection}
+        onSelectSection={async (section) => {
+          if (activeSection === 'studio') await persist()
+          updateUrl({ tab: section })
+        }}
+        projects={projects}
+        selectedProjectId={activeSection === 'galerie' ? galleryFolderFilter : projectId}
+        onSelectProject={async (id) => {
+          if (activeSection === 'galerie') {
+            setGalleryFolderFilter(id)
+            return
+          }
+          if (id) {
+            if (!(await persist())) return
+            updateUrl({ project: id, workflow: null })
+          }
+        }}
+        onCreateProject={handleCreateProject}
+        theme={theme}
+        toggleTheme={toggleTheme}
+        collapsed={sidebarCollapsed}
+        onToggleCollapse={() => setSidebarCollapsed((c) => !c)}
+        mobileOpen={mobileSidebarOpen}
+        onCloseMobile={() => setMobileSidebarOpen(false)}
+        userName={user.displayName}
+        userRole={user.role}
+        isAuthenticated
+        onSignOut={async () => {
+          if (!(await persist())) return
+          await onSignOut()
+        }}
+      />
 
-        <div className="flex items-center gap-2 shrink-0">
-          {provider === null && catalog.length > 0 && (
-            <span className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium text-stone-600 dark:text-stone-300 bg-stone-100 dark:bg-white/[0.06] border border-stone-200 dark:border-white/10" title="Renseignez KIE_API_KEY côté API pour activer la génération">
-              <CloudOff size={12} /> Génération IA non configurée
-            </span>
-          )}
-          <button
-            type="button"
-            disabled={!graph || readyCount === 0}
-            onClick={() => graph && runnable(graph).forEach((n) => void run(n.id))}
-            title={readyCount ? `Lancer ${readyCount} générateur(s) prêt(s)` : 'Aucun générateur prêt'}
-            className="btn-primary inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-medium disabled:opacity-45 disabled:cursor-not-allowed disabled:transform-none"
-          >
-            <Play size={13} /> Tout générer
-          </button>
-          <ThemeButton theme={theme} toggleTheme={toggleTheme} />
-          <span className="hidden md:inline text-xs font-medium text-stone-600 dark:text-stone-300 max-w-32 truncate">{userName}</span>
-          <button
-            type="button"
-            onClick={async () => {
-              if (!(await persist())) return
-              await onSignOut()
-            }}
-            aria-label="Se déconnecter"
-            title="Se déconnecter"
-            className="w-8 h-8 rounded-full flex items-center justify-center text-stone-500 hover:text-stone-900 dark:hover:text-white hover:bg-stone-100 dark:hover:bg-white/10"
-          >
-            <LogOut size={14} />
-          </button>
-        </div>
-      </header>
+      {/* Right Main Area */}
+      <div className="flex-1 flex flex-col min-w-0 min-h-0">
+        {/* Contextual Top Bar */}
+        <header className="relative z-30 h-14 px-3 md:px-5 flex items-center justify-between gap-3 border-b border-stone-200/80 dark:border-white/10 bg-[var(--bg-color)]/85 backdrop-blur-md shrink-0">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <button
+              type="button"
+              onClick={() => setMobileSidebarOpen((o) => !o)}
+              aria-label="Ouvrir la navigation"
+              className="lg:hidden w-8 h-8 rounded-xl flex items-center justify-center text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-white/10"
+            >
+              <PanelLeft size={16} />
+            </button>
 
-      {error && (
-        <div role="alert" className="relative z-30 flex items-center justify-between gap-3 px-5 py-2 text-xs bg-red-50 dark:bg-red-500/10 text-red-700 dark:text-red-300 border-b border-red-200 dark:border-red-500/20">
-          {error}
-          <button type="button" onClick={() => setError(null)} className="font-semibold underline">
-            Fermer
-          </button>
-        </div>
-      )}
-
-      <div className="flex-1 flex min-h-0 relative">
-        {/* Sidebar */}
-        <aside
-          className={`${sidebarOpen ? 'flex' : 'hidden'} lg:flex absolute lg:static inset-y-0 left-0 z-30 w-72 shrink-0 flex-col gap-6 p-4 overflow-y-auto border-r border-stone-200/80 dark:border-white/10 bg-[var(--bg-color)]`}
-        >
-          <section aria-labelledby="gl-projects">
-            <h2 id="gl-projects" className="text-[10px] font-bold uppercase tracking-widest text-stone-400 mb-2.5">
-              Projets
-            </h2>
-            <ul className="flex flex-col gap-1 mb-2.5">
-              {projects.map((p) => (
-                <li key={p.id}>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      if (!(await persist())) return
-                      select(p.id, null)
-                      setSidebarOpen(false)
-                    }}
-                    aria-current={p.id === projectId ? 'true' : undefined}
-                    className={`w-full text-left px-3 py-2 rounded-xl text-xs font-medium transition-colors ${
-                      p.id === projectId
-                        ? 'bg-white dark:bg-white/10 text-stone-900 dark:text-white shadow-sm border border-stone-200/80 dark:border-white/10'
-                        : 'text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-white/[0.06]'
-                    }`}
-                  >
-                    {p.name}
-                  </button>
-                </li>
-              ))}
-            </ul>
-            <form onSubmit={newProject} className="flex gap-1.5">
-              <input
-                name="projectName"
-                maxLength={120}
-                placeholder="Nouveau projet"
-                aria-label="Nom du nouveau projet"
-                className="flex-1 min-w-0 rounded-xl border border-stone-200/80 dark:border-white/10 bg-white/70 dark:bg-white/[0.04] px-3 py-2 text-xs text-stone-800 dark:text-stone-100 outline-none focus:border-[#C8B5F5]"
-              />
-              <button type="submit" aria-label="Créer le projet" className="w-8 h-8 shrink-0 rounded-xl bg-stone-900 dark:bg-white text-white dark:text-stone-900 flex items-center justify-center">
-                <FolderPlus size={14} />
-              </button>
-            </form>
-          </section>
-
-          <section aria-labelledby="gl-workflows">
-            <div className="flex items-center justify-between mb-2.5">
-              <h2 id="gl-workflows" className="text-[10px] font-bold uppercase tracking-widest text-stone-400">
-                Workflows
-              </h2>
-              <button
-                type="button"
-                onClick={newWorkflow}
-                aria-label="Nouveau workflow"
-                title="Nouveau workflow"
-                className="w-6 h-6 rounded-lg bg-[#C8B5F5]/40 dark:bg-[#C8B5F5]/25 border border-[#C8B5F5]/70 text-stone-900 dark:text-[#ece6ff] flex items-center justify-center"
-              >
-                <Plus size={13} />
-              </button>
-            </div>
-            <ul className="flex flex-col gap-1">
-              {workflows.map((w) => (
-                <li key={w.id}>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      if (!(await persist())) return
-                      select(projectId, w.id)
-                      setSidebarOpen(false)
-                    }}
-                    aria-current={w.id === workflowId ? 'true' : undefined}
-                    className={`w-full flex items-center gap-2 text-left px-3 py-2 rounded-xl text-xs font-medium transition-colors ${
-                      w.id === workflowId
-                        ? 'bg-[#C8B5F5]/25 dark:bg-[#C8B5F5]/15 text-stone-900 dark:text-white border border-[#C8B5F5]/60'
-                        : 'text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-white/[0.06]'
-                    }`}
-                  >
-                    <WorkflowIcon size={13} className="shrink-0 text-stone-400" />
-                    <span className="truncate">{w.id === workflowId ? name || w.name : w.name}</span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </section>
-
-          <section aria-labelledby="gl-media">
-            <div className="flex items-center justify-between mb-2.5">
-              <h2 id="gl-media" className="text-[10px] font-bold uppercase tracking-widest text-stone-400">
-                Médias du projet
-              </h2>
-              <label
-                title="Importer des images ou vidéos"
-                className="w-6 h-6 rounded-lg border border-stone-200 dark:border-white/15 flex items-center justify-center text-stone-500 cursor-pointer hover:bg-stone-100 dark:hover:bg-white/10"
-              >
-                {uploading ? <Loader2 size={12} className="animate-spin" /> : <Upload size={12} />}
-                <input
-                  type="file"
-                  className="sr-only"
-                  multiple
-                  accept="image/png,image/jpeg,image/webp,image/gif,image/avif,video/mp4,video/webm,video/quicktime"
-                  onChange={(e) => {
-                    void upload(e.target.files)
-                    e.target.value = ''
+            {activeSection === 'studio' ? (
+              <>
+                <select
+                  aria-label="Workflow actif"
+                  value={workflowId ?? ''}
+                  onChange={async (e) => {
+                    if (!(await persist())) return
+                    updateUrl({ project: projectId, workflow: e.target.value })
                   }}
-                />
-              </label>
-            </div>
-            {media.length === 0 ? (
-              <p className="text-[11px] text-stone-400 leading-relaxed">
-                Les images et vidéos générées ou importées apparaissent ici.
-              </p>
+                  className="hidden sm:block max-w-44 rounded-xl border border-stone-200/80 dark:border-white/10 bg-white/80 dark:bg-white/[0.05] px-2.5 py-1.5 text-xs font-medium text-stone-800 dark:text-stone-100 outline-none focus:border-[#C8B5F5]"
+                >
+                  {workflows.map((w) => (
+                    <option key={w.id} value={w.id}>
+                      {w.id === workflowId ? name || w.name : w.name}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={() => void handleNewWorkflow()}
+                  title="Nouveau workflow"
+                  aria-label="Nouveau workflow"
+                  className="w-7 h-7 rounded-lg bg-[#C8B5F5]/35 dark:bg-[#C8B5F5]/20 border border-[#C8B5F5]/65 text-stone-900 dark:text-[#ece6ff] flex items-center justify-center shrink-0"
+                >
+                  <Plus size={13} />
+                </button>
+                {graph && (
+                  <input
+                    aria-label="Nom du workflow"
+                    value={name}
+                    maxLength={120}
+                    onChange={(e) => {
+                      dirty.current = true
+                      setName(e.target.value)
+                    }}
+                    className="min-w-0 w-36 md:w-56 bg-transparent text-sm font-medium tracking-tight text-stone-800 dark:text-stone-100 rounded-lg px-2 py-1 outline-none hover:bg-stone-100 dark:hover:bg-white/[0.06] focus:bg-stone-100 dark:focus:bg-white/[0.06]"
+                  />
+                )}
+                <SaveBadge state={saveState} />
+              </>
             ) : (
-              <ul className="grid grid-cols-3 gap-1.5">
-                {media.map((m) => (
-                  <li key={m.id}>
-                    <a href={mediaUrl(m.id)} target="_blank" rel="noreferrer" title={m.originalFilename}>
-                      {m.kind === 'video' ? (
-                        <video src={mediaUrl(m.id)} muted preload="metadata" className="w-full aspect-square object-cover rounded-lg border border-stone-200/70 dark:border-white/10 bg-stone-900" />
-                      ) : (
-                        <img src={mediaUrl(m.id)} alt={m.originalFilename} loading="lazy" className="w-full aspect-square object-cover rounded-lg border border-stone-200/70 dark:border-white/10" />
-                      )}
-                    </a>
-                  </li>
-                ))}
-              </ul>
+              <span className="text-xs font-semibold uppercase tracking-widest text-stone-500 dark:text-stone-400">
+                {activeSection === 'dashboard' && 'Dashboard'}
+                {activeSection === 'classe' && 'Classe & Galeries'}
+                {activeSection === 'galerie' && 'Galerie'}
+                {activeSection === 'rendus' && 'Rendus'}
+                {activeSection === 'battle' && 'Battle Prompt'}
+                {activeSection === 'parametres' && 'Paramètres'}
+              </span>
             )}
-          </section>
-        </aside>
+          </div>
 
-        {/* Canvas */}
-        <main className="flex-1 min-w-0 relative" aria-label="Canevas du workflow">
-          {graph ? (
-            <GraphCanvas graph={graph} catalog={catalog} onChange={changeGraph} onRun={run} />
-          ) : (
-            <div className="h-full flex items-center justify-center text-sm text-stone-500" role="status">
-              <Loader2 size={16} className="animate-spin mr-2" /> Chargement du workflow…
-            </div>
-          )}
-        </main>
+          <div className="flex items-center gap-2 shrink-0">
+            {activeSection === 'studio' && (
+              <>
+                {provider === null && catalog.length > 0 && (
+                  <span
+                    className="hidden xl:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium text-stone-600 dark:text-stone-300 bg-stone-100 dark:bg-white/[0.06] border border-stone-200 dark:border-white/10"
+                    title="Renseignez KIE_API_KEY côté API pour activer la génération"
+                  >
+                    <CloudOff size={12} /> Mode local
+                  </span>
+                )}
+                <button
+                  type="button"
+                  disabled={!graph || readyCount === 0}
+                  onClick={() => graph && runnable(graph).forEach((n) => void run(n.id))}
+                  className="btn-primary inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-medium disabled:opacity-45 disabled:cursor-not-allowed"
+                >
+                  <Play size={13} /> Tout générer
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setChatOpen((o) => !o)}
+                  aria-pressed={chatOpen}
+                  className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-full text-xs font-medium border transition-colors ${
+                    chatOpen
+                      ? 'bg-[#C8B5F5]/35 dark:bg-[#C8B5F5]/20 border-[#C8B5F5]/80 text-stone-900 dark:text-white'
+                      : 'bg-white/80 dark:bg-white/[0.05] border-stone-200/80 dark:border-white/10 text-stone-600 dark:text-stone-300'
+                  }`}
+                >
+                  <MessageSquare size={13} />
+                  <span className="hidden sm:inline">Chat IA</span>
+                </button>
+              </>
+            )}
+          </div>
+        </header>
+
+        {error && (
+          <div
+            role="alert"
+            className="relative z-30 flex items-center justify-between gap-3 px-5 py-2 text-xs bg-red-50 dark:bg-red-500/10 text-red-700 dark:text-red-300 border-b border-red-200 dark:border-red-500/20"
+          >
+            {error}
+            <button type="button" onClick={() => setError(null)} className="font-semibold underline">
+              Fermer
+            </button>
+          </div>
+        )}
+
+        {/* Active Section Body */}
+        {activeSection === 'dashboard' && (
+          <DashboardView
+            userName={user.displayName}
+            projects={projects}
+            media={allMedia}
+            classes={classes}
+            activeBattleCount={activeBattleCount}
+            onNavigate={(s) => updateUrl({ tab: s })}
+            onSelectProject={(pid) => updateUrl({ project: pid, workflow: null })}
+          />
+        )}
+
+        {activeSection === 'classe' && (
+          <ClasseView
+            classes={classes}
+            currentUserId={user.id}
+            galleryPublic={galleryPublic}
+            onToggleGalleryPublic={async (next) => {
+              await handleSaveProfile({ galleryPublic: next })
+            }}
+            onClassesChange={setClasses}
+          />
+        )}
+
+        {activeSection === 'studio' && (
+          <div className="flex-1 flex min-h-0 relative overflow-hidden">
+            <main className="flex-1 min-w-0 relative" aria-label="Canevas AI Studio">
+              {graph ? (
+                <GraphCanvas
+                  graph={graph}
+                  catalog={catalog}
+                  preferredModels={preferredModels}
+                  onOpenSettings={() => updateUrl({ tab: 'parametres' })}
+                  onChange={changeGraph}
+                  onRun={run}
+                />
+              ) : (
+                <div className="h-full flex items-center justify-center text-sm text-stone-500" role="status">
+                  <Loader2 size={16} className="animate-spin mr-2" /> Chargement du workflow…
+                </div>
+              )}
+            </main>
+
+            {/* Right-hand integrated AI Chat Sidebar */}
+            <AiChatSidebar
+              open={chatOpen}
+              projectId={projectId}
+              activePromptContext={activePromptContext}
+              onClose={() => setChatOpen(false)}
+              onApplyPrompt={handleApplyChatPrompt}
+            />
+          </div>
+        )}
+
+        {activeSection === 'galerie' && (
+          <GalerieView
+            media={allMedia}
+            projects={projects}
+            selectedProjectId={galleryFolderFilter}
+            galleryPublic={galleryPublic}
+            uploading={uploading}
+            onSelectProject={setGalleryFolderFilter}
+            onUpload={handleUpload}
+            onMediaChange={setAllMedia}
+            onToggleGlobalPrivacy={async (next) => {
+              await handleSaveProfile({ galleryPublic: next })
+            }}
+          />
+        )}
+
+        {activeSection === 'rendus' && (
+          <RendusView
+            classes={classes}
+            projects={projects}
+            onGoToClasse={() => updateUrl({ tab: 'classe' })}
+          />
+        )}
+
+        {activeSection === 'battle' && (
+          <BattlePromptView
+            classes={classes}
+            currentUserId={user.id}
+            myMedia={allMedia}
+            onGoToClasse={() => updateUrl({ tab: 'classe' })}
+            onBattlesCountChange={setActiveBattleCount}
+          />
+        )}
+
+        {activeSection === 'parametres' && (
+          <ParametresView
+            catalog={catalog}
+            preferences={preferredModels}
+            galleryPublic={galleryPublic}
+            displayName={user.displayName}
+            onSavePreferences={handleSaveProfile}
+          />
+        )}
       </div>
-    </>
+    </div>
   )
 }
 

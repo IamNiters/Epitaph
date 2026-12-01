@@ -1,5 +1,5 @@
 import type { PointerEvent as ReactPointerEvent } from 'react'
-import { AlertCircle, Film, Image as ImageIcon, Inbox, Loader2, Play, Type, Wand2, X } from 'lucide-react'
+import { AlertCircle, Film, Image as ImageIcon, Inbox, Loader2, Play, Settings, Type, Wand2, X } from 'lucide-react'
 import { mediaUrl, type CatalogModel } from '../../api/studio'
 import {
   NODE_WIDTH,
@@ -34,6 +34,7 @@ interface NodeCardProps {
   onPortDown: (event: ReactPointerEvent, grab: PortGrab) => void
   onChange: (node: GraphNode) => void
   onRun: () => void
+  onOpenSettings?: () => void
   onDelete: () => void
 }
 
@@ -222,13 +223,14 @@ function GenerateBody({
   catalog,
   onChange,
   onRun,
+  onOpenSettings,
 }: NodeCardProps & { node: Extract<GraphNode, { type: 'generate' }> }) {
   const models = catalog.filter((m) => m.kind === node.data.kind)
   const model = catalog.find((m) => m.id === node.data.model)
   const running = node.data.status === 'running' || node.data.status === 'queued'
   const prompt = promptFor(graph, node.id)
   const blocker = !model
-    ? 'Choisissez un modèle.'
+    ? 'Choisissez un modèle dans Paramètres.'
     : !model.available
       ? 'Génération indisponible : aucun fournisseur IA n’est configuré sur le serveur.'
       : model.promptRequired && !prompt?.trim()
@@ -249,21 +251,43 @@ function GenerateBody({
 
   return (
     <div className="flex flex-col gap-2.5">
-      <select
-        aria-label="Modèle"
-        value={node.data.model}
-        onPointerDown={stop}
-        onChange={(e) => setModel(e.target.value)}
-        className={fieldClass}
-      >
-        {!model && <option value="">Choisir un modèle…</option>}
-        {models.map((m) => (
-          <option key={m.id} value={m.id}>
-            {m.label}
-            {m.available ? '' : ' (indisponible)'}
-          </option>
-        ))}
-      </select>
+      {onOpenSettings ? (
+        <div className="flex items-center justify-between gap-2 rounded-xl border border-stone-200/80 dark:border-white/10 bg-stone-50/90 dark:bg-white/[0.04] px-2.5 py-1.5">
+          <div className="min-w-0">
+            <div className="text-[9px] font-semibold uppercase tracking-wider text-stone-400">
+              Modèle actif
+            </div>
+            <div className="text-xs font-medium text-stone-800 dark:text-stone-100 truncate">
+              {model ? model.label : 'Non configuré'}
+            </div>
+          </div>
+          <button
+            type="button"
+            onPointerDown={stop}
+            onClick={onOpenSettings}
+            title="Changer le modèle dans Paramètres"
+            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-medium text-stone-500 hover:text-stone-900 dark:hover:text-white hover:bg-stone-200/60 dark:hover:bg-white/10 shrink-0"
+          >
+            <Settings size={11} /> Paramètres
+          </button>
+        </div>
+      ) : (
+        <select
+          aria-label="Modèle"
+          value={node.data.model}
+          onPointerDown={stop}
+          onChange={(e) => setModel(e.target.value)}
+          className={fieldClass}
+        >
+          {!model && <option value="">Choisir un modèle…</option>}
+          {models.map((m) => (
+            <option key={m.id} value={m.id}>
+              {m.label}
+              {m.available ? '' : ' (indisponible)'}
+            </option>
+          ))}
+        </select>
+      )}
 
       {model && model.options.length > 0 && (
         <div className="grid grid-cols-2 gap-2">

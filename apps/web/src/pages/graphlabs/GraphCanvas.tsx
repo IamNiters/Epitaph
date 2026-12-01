@@ -39,6 +39,8 @@ type Tool = 'select' | 'hand' | 'cut'
 interface GraphCanvasProps {
   graph: Graph
   catalog: CatalogModel[]
+  preferredModels?: { image: string; video: string; upscale: string }
+  onOpenSettings?: () => void
   onChange: (graph: Graph) => void
   onRun: (nodeId: string) => void
 }
@@ -59,7 +61,14 @@ const ADDABLE = [
 const MIN_ZOOM = 0.35
 const MAX_ZOOM = 1.8
 
-export function GraphCanvas({ graph, catalog, onChange, onRun }: GraphCanvasProps) {
+export function GraphCanvas({
+  graph,
+  catalog,
+  preferredModels,
+  onOpenSettings,
+  onChange,
+  onRun,
+}: GraphCanvasProps) {
   const containerRef = useRef<HTMLDivElement>(null)
   const graphRef = useRef(graph)
   graphRef.current = graph
@@ -249,7 +258,10 @@ export function GraphCanvas({ graph, catalog, onChange, onRun }: GraphCanvasProp
     } else if (key === 'output') {
       node = { id: uid('out'), type: 'output', label, position, data: {} }
     } else {
-      const model = defaultModel(catalog, key)
+      const preferredId = preferredModels?.[key]
+      const model =
+        (preferredId ? catalog.find((m) => m.id === preferredId && m.kind === key) : undefined) ??
+        defaultModel(catalog, key)
       node = {
         id: uid('gen'),
         type: 'generate',
@@ -451,6 +463,7 @@ export function GraphCanvas({ graph, catalog, onChange, onRun }: GraphCanvasProp
               onChange(pruneEdges({ ...graph, nodes: graph.nodes.map((n) => (n.id === next.id ? next : n)) }, catalog))
             }
             onRun={() => onRun(node.id)}
+            onOpenSettings={onOpenSettings}
             onDelete={() => {
               onChange(removeNode(graph, node.id))
               setSelectedNode(null)

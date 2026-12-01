@@ -1,4 +1,6 @@
+pub mod battles;
 pub mod catalog;
+pub mod chat;
 pub mod documents;
 pub mod education;
 pub mod generations;

@@ -21,8 +21,21 @@ export interface User {
   email: string
   displayName: string
   role: UserRole | 'admin'
+  galleryPublic?: boolean
+  defaultImageModel?: string
+  defaultVideoModel?: string
+  defaultUpscaleModel?: string
   createdAt: string
   updatedAt: string
+}
+
+export interface UpdateProfilePayload {
+  displayName?: string
+  role?: UserRole
+  galleryPublic?: boolean
+  defaultImageModel?: string
+  defaultVideoModel?: string
+  defaultUpscaleModel?: string
 }
 
 export interface SessionResponse {
@@ -110,6 +123,13 @@ export async function fetchMe(): Promise<User | null> {
     if (isApiError(err) && err.status === 401) return null
     throw err
   }
+}
+
+export async function updateMe(payload: UpdateProfilePayload): Promise<User> {
+  return apiRequest<User>('/auth/me', {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  })
 }
 
 /** Always resolves the same way, whether or not the email has an account. */

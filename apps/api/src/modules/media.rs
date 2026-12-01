@@ -17,14 +17,25 @@ pub struct Media {
     pub original_filename: String,
     pub content_type: String,
     pub size_bytes: i64,
+    pub is_public: bool,
     pub created_at: DateTime<Utc>,
     #[serde(skip)]
     pub storage_key: String,
 }
 
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClassmateGallery {
+    pub user_id: Uuid,
+    pub display_name: String,
+    pub role: String,
+    pub gallery_public: bool,
+    pub media: Vec<Media>,
+}
+
 const COLUMNS: &str =
     "m.id, m.project_id, m.kind, m.source, m.generation_job_id, m.original_filename,
-    m.content_type, m.size_bytes, m.created_at, m.storage_key";
+    m.content_type, m.size_bytes, m.is_public, m.created_at, m.storage_key";
 
 /// Accepted types, mapped to the media kind stored in the database.
 pub fn kind_for_content_type(content_type: &str) -> Option<&'static str> {
@@ -96,6 +107,16 @@ pub async fn list_for_project(db: &PgPool, user: Uuid, project_id: Uuid) -> AppR
     .await?)
 }
 
+/// All media owned by the caller across all their projects.
+pub async fn list_for_owner(db: &PgPool, owner: Uuid) -> AppResult<Vec<Media>> {
+    Ok(sqlx::query_as(&format!(
+        "SELECT {COLUMNS} FROM media m WHERE m.owner_id = $1 ORDER BY m.created_at DESC LIMIT 200"
+    ))
+    .bind(owner)
+    .fetch_all(db)
+    .await?)
+}
+
 pub async fn list_for_job(db: &PgPool, job_id: Uuid) -> AppResult<Vec<Media>> {
     Ok(sqlx::query_as(&format!(
         "SELECT {COLUMNS} FROM media m WHERE m.generation_job_id = $1 ORDER BY m.created_at"
@@ -105,10 +126,31 @@ pub async fn list_for_job(db: &PgPool, job_id: Uuid) -> AppResult<Vec<Media>> {
     .await?)
 }
 
+/// Readable by: owner, reviewing teacher of a submitted project, a classmate
+/// when both the owner's gallery and the media item are public, or any class
+/// member viewing an entry in a class Battle Prompt.
 pub async fn find_readable(db: &PgPool, user: Uuid, id: Uuid) -> AppResult<Media> {
     sqlx::query_as(&format!(
-        "SELECT {COLUMNS} FROM media m JOIN projects p ON p.id = m.project_id
-         WHERE m.id = $1 AND {}",
+        "SELECT {COLUMNS} FROM media m
+         JOIN projects p ON p.id = m.project_id
+         JOIN users u ON u.id = m.owner_id
+         WHERE m.id = $1 AND (
+             {}
+             OR (
+                 m.is_public = true AND u.gallery_public = true
+                 AND EXISTS (
+                     SELECT 1 FROM class_members cm1
+                     JOIN class_members cm2 ON cm1.class_id = cm2.class_id
+                     WHERE cm1.user_id = m.owner_id AND cm2.user_id = $2
+                 )
+             )
+             OR EXISTS (
+                 SELECT 1 FROM battle_entries be
+                 JOIN battle_sessions bs ON bs.id = be.battle_id
+                 JOIN class_members cm ON cm.class_id = bs.class_id
+                 WHERE be.media_id = m.id AND cm.user_id = $2
+             )
+         )",
         can_read(2)
     ))
     .bind(id)
@@ -116,6 +158,76 @@ pub async fn find_readable(db: &PgPool, user: Uuid, id: Uuid) -> AppResult<Media
     .fetch_optional(db)
     .await?
     .ok_or(AppError::NotFound)
+}
+
+/// Only the owner can change visibility of a media item.
+pub async fn set_visibility(
+    db: &PgPool,
+    owner: Uuid,
+    id: Uuid,
+    is_public: bool,
+) -> AppResult<Media> {
+    sqlx::query_as(&format!(
+        "UPDATE media m SET is_public = $3
+         WHERE m.id = $1 AND m.owner_id = $2
+         RETURNING {COLUMNS}"
+    ))
+    .bind(id)
+    .bind(owner)
+    .bind(is_public)
+    .fetch_optional(db)
+    .await?
+    .ok_or(AppError::NotFound)
+}
+
+/// Lists all members of a class together with their public media items (empty
+/// when a member has set their gallery to private).
+pub async fn list_class_galleries(
+    db: &PgPool,
+    class_id: Uuid,
+) -> AppResult<Vec<ClassmateGallery>> {
+    #[derive(FromRow)]
+    struct MemberRow {
+        user_id: Uuid,
+        display_name: String,
+        role: String,
+        gallery_public: bool,
+    }
+
+    let members: Vec<MemberRow> = sqlx::query_as(
+        "SELECT u.id AS user_id, u.display_name, cm.role, u.gallery_public
+         FROM class_members cm
+         JOIN users u ON u.id = cm.user_id
+         WHERE cm.class_id = $1
+         ORDER BY cm.role DESC, u.display_name ASC",
+    )
+    .bind(class_id)
+    .fetch_all(db)
+    .await?;
+
+    let mut out = Vec::with_capacity(members.len());
+    for m in members {
+        let items = if m.gallery_public {
+            sqlx::query_as(&format!(
+                "SELECT {COLUMNS} FROM media m
+                 WHERE m.owner_id = $1 AND m.is_public = true
+                 ORDER BY m.created_at DESC LIMIT 36"
+            ))
+            .bind(m.user_id)
+            .fetch_all(db)
+            .await?
+        } else {
+            Vec::new()
+        };
+        out.push(ClassmateGallery {
+            user_id: m.user_id,
+            display_name: m.display_name,
+            role: m.role,
+            gallery_public: m.gallery_public,
+            media: items,
+        });
+    }
+    Ok(out)
 }
 
 /// Only the owner can delete.

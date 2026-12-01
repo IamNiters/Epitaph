@@ -4,6 +4,8 @@ import {
   login as apiLogin,
   logout as apiLogout,
   register as apiRegister,
+  updateMe as apiUpdateMe,
+  type UpdateProfilePayload,
   type User,
   type UserRole,
 } from '../api/client'
@@ -15,6 +17,7 @@ interface AuthContextValue {
   signIn: (email: string, password: string) => Promise<User>
   signUp: (payload: { email: string; password: string; displayName: string; role?: UserRole }) => Promise<User>
   signOut: () => Promise<void>
+  updateProfile: (payload: UpdateProfilePayload) => Promise<User>
   /** Re-reads the session from the API (e.g. after a password reset). */
   refresh: () => Promise<void>
 }
@@ -72,8 +75,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(null)
   }, [])
 
+  const updateProfile = useCallback(async (payload: UpdateProfilePayload) => {
+    const updated = await apiUpdateMe(payload)
+    setUser(updated)
+    return updated
+  }, [])
+
   return (
-    <AuthContext.Provider value={{ user, loading, signIn, signUp, signOut, refresh }}>
+    <AuthContext.Provider value={{ user, loading, signIn, signUp, signOut, updateProfile, refresh }}>
       {children}
     </AuthContext.Provider>
   )

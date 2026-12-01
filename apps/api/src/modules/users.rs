@@ -14,6 +14,10 @@ pub struct User {
     pub email: String,
     pub display_name: String,
     pub role: String,
+    pub gallery_public: bool,
+    pub default_image_model: String,
+    pub default_video_model: String,
+    pub default_upscale_model: String,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -24,7 +28,7 @@ pub struct Credentials {
     pub password_hash: String,
 }
 
-const COLUMNS: &str = "id, email, display_name, role, created_at, updated_at";
+const COLUMNS: &str = "id, email, display_name, role, gallery_public, default_image_model, default_video_model, default_upscale_model, created_at, updated_at";
 
 pub async fn create(
     db: &PgPool,
@@ -65,22 +69,34 @@ pub async fn find(db: &PgPool, id: Uuid) -> AppResult<User> {
         .ok_or(AppError::Unauthorized)
 }
 
-pub async fn update_profile(
-    db: &PgPool,
-    id: Uuid,
-    display_name: Option<&str>,
-    role: Option<&str>,
-) -> AppResult<User> {
+pub struct ProfilePatch<'a> {
+    pub display_name: Option<&'a str>,
+    pub role: Option<&'a str>,
+    pub gallery_public: Option<bool>,
+    pub default_image_model: Option<&'a str>,
+    pub default_video_model: Option<&'a str>,
+    pub default_upscale_model: Option<&'a str>,
+}
+
+pub async fn update_profile(db: &PgPool, id: Uuid, patch: ProfilePatch<'_>) -> AppResult<User> {
     sqlx::query_as(&format!(
         "UPDATE users SET
             display_name = COALESCE($2, display_name),
             role = COALESCE($3, role),
+            gallery_public = COALESCE($4, gallery_public),
+            default_image_model = COALESCE($5, default_image_model),
+            default_video_model = COALESCE($6, default_video_model),
+            default_upscale_model = COALESCE($7, default_upscale_model),
             updated_at = now()
          WHERE id = $1 RETURNING {COLUMNS}"
     ))
     .bind(id)
-    .bind(display_name)
-    .bind(role)
+    .bind(patch.display_name)
+    .bind(patch.role)
+    .bind(patch.gallery_public)
+    .bind(patch.default_image_model)
+    .bind(patch.default_video_model)
+    .bind(patch.default_upscale_model)
     .fetch_optional(db)
     .await?
     .ok_or(AppError::Unauthorized)

@@ -12,7 +12,7 @@ use crate::{
     auth::{clear_session_cookie, password, session_cookie, token, AuthUser},
     error::{AppError, AppResult},
     extract::Json,
-    modules::{password_resets, sessions, users, validation},
+    modules::{catalog, password_resets, sessions, users, validation},
     rate_limit::ClientIp,
     state::AppState,
 };
@@ -149,6 +149,20 @@ pub async fn me(State(state): State<AppState>, auth: AuthUser) -> AppResult<Json
 pub struct UpdateMeBody {
     display_name: Option<String>,
     role: Option<String>,
+    gallery_public: Option<bool>,
+    default_image_model: Option<String>,
+    default_video_model: Option<String>,
+    default_upscale_model: Option<String>,
+}
+
+fn validate_model_choice(field: &str, id: &str, expected_kind: &str) -> AppResult<String> {
+    let trimmed = id.trim();
+    match catalog::find(trimmed) {
+        Some(spec) if spec.kind == expected_kind => Ok(trimmed.to_owned()),
+        _ => Err(AppError::Validation(format!(
+            "{field} must be a valid {expected_kind} model"
+        ))),
+    }
 }
 
 /// `PATCH /api/v1/auth/me`
@@ -167,8 +181,35 @@ pub async fn update_me(
         .as_deref()
         .map(|v| validation::one_of("role", v, users::ROLES))
         .transpose()?;
+    let default_image_model = body
+        .default_image_model
+        .as_deref()
+        .map(|v| validate_model_choice("defaultImageModel", v, "image"))
+        .transpose()?;
+    let default_video_model = body
+        .default_video_model
+        .as_deref()
+        .map(|v| validate_model_choice("defaultVideoModel", v, "video"))
+        .transpose()?;
+    let default_upscale_model = body
+        .default_upscale_model
+        .as_deref()
+        .map(|v| validate_model_choice("defaultUpscaleModel", v, "upscale"))
+        .transpose()?;
     Ok(Json(
-        users::update_profile(&state.db, auth.id, display_name.as_deref(), role.as_deref()).await?,
+        users::update_profile(
+            &state.db,
+            auth.id,
+            users::ProfilePatch {
+                display_name: display_name.as_deref(),
+                role: role.as_deref(),
+                gallery_public: body.gallery_public,
+                default_image_model: default_image_model.as_deref(),
+                default_video_model: default_video_model.as_deref(),
+                default_upscale_model: default_upscale_model.as_deref(),
+            },
+        )
+        .await?,
     ))
 }
 

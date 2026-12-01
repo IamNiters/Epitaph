@@ -36,10 +36,33 @@ export interface Media {
   originalFilename: string
   contentType: string
   sizeBytes: number
+  isPublic?: boolean
   createdAt: string
 }
 
+export interface ClassmateGallery {
+  userId: string
+  displayName: string
+  role: string
+  galleryPublic: boolean
+  media: Media[]
+}
+
+export const listAllMedia = () => apiRequest<Media[]>('/media')
+
 export const listMedia = (projectId: string) => apiRequest<Media[]>(`/projects/${projectId}/media`)
+
+export const updateMediaVisibility = (mediaId: string, isPublic: boolean) =>
+  apiRequest<Media>(`/media/${mediaId}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ isPublic }),
+  })
+
+export const deleteMedia = (mediaId: string) =>
+  apiRequest<void>(`/media/${mediaId}`, { method: 'DELETE' })
+
+export const listClassGallery = (classId: string) =>
+  apiRequest<ClassmateGallery[]>(`/classes/${classId}/gallery`)
 
 export function uploadMedia(projectId: string, file: File) {
   const form = new FormData()
@@ -139,4 +162,118 @@ export const saveWorkflow = <G>(
   apiRequest<Workflow<G>>(`/projects/${projectId}/workflows/${workflowId}`, {
     method: 'PATCH',
     body: JSON.stringify(name ? { name, graph } : { graph }),
+  })
+
+// --- AI Studio Chat ------------------------------------------------------------
+
+export interface ChatMessage {
+  id: string
+  projectId: string | null
+  role: 'user' | 'assistant'
+  content: string
+  suggestedPrompt: string | null
+  createdAt: string
+}
+
+export const listChatMessages = (projectId?: string | null) =>
+  apiRequest<ChatMessage[]>(
+    projectId ? `/chat/messages?projectId=${encodeURIComponent(projectId)}` : '/chat/messages',
+  )
+
+export const sendChatMessage = (payload: {
+  projectId?: string | null
+  content: string
+  contextPrompt?: string
+}) =>
+  apiRequest<{ userMessage: ChatMessage; assistantMessage: ChatMessage }>('/chat/messages', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+
+export const clearChatMessages = (projectId?: string | null) =>
+  apiRequest<void>(
+    projectId ? `/chat/messages?projectId=${encodeURIComponent(projectId)}` : '/chat/messages',
+    { method: 'DELETE' },
+  )
+
+// --- Battle Prompt -------------------------------------------------------------
+
+export type BattleMode = 'guess_prompt' | 'brief_vote'
+export type BattleStatus = 'open' | 'voting' | 'finished'
+
+export interface BattleEntryView {
+  id: string
+  battleId: string
+  userId: string
+  userName: string
+  prompt: string
+  mediaId: string | null
+  imageUrl: string | null
+  aiScore: number | null
+  aiFeedback: string | null
+  voteCount: number
+  submittedAt: string
+}
+
+export interface BattleView {
+  id: string
+  classId: string
+  createdBy: string
+  creatorName: string
+  mode: BattleMode
+  title: string
+  status: BattleStatus
+  roundNumber: number
+  targetPrompt: string | null
+  targetImageUrl: string | null
+  brief: string | null
+  challengerAId: string | null
+  challengerAName: string | null
+  challengerBId: string | null
+  challengerBName: string | null
+  myVoteEntryId: string | null
+  totalVotes: number
+  entries: BattleEntryView[]
+  createdAt: string
+  updatedAt: string
+}
+
+export const listClassBattles = (classId: string) =>
+  apiRequest<BattleView[]>(`/classes/${classId}/battles`)
+
+export const createBattle = (
+  classId: string,
+  payload: {
+    mode: BattleMode
+    title?: string
+    brief?: string
+    challengerAId?: string | null
+    challengerBId?: string | null
+    presetIndex?: number
+  },
+) =>
+  apiRequest<BattleView>(`/classes/${classId}/battles`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+
+export const submitBattleEntry = (
+  battleId: string,
+  payload: { prompt?: string; mediaId?: string | null; imageUrl?: string | null },
+) =>
+  apiRequest<BattleView>(`/battles/${battleId}/entries`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+
+export const updateBattleStatus = (battleId: string, status: BattleStatus) =>
+  apiRequest<BattleView>(`/battles/${battleId}/status`, {
+    method: 'PATCH',
+    body: JSON.stringify({ status }),
+  })
+
+export const voteBattle = (battleId: string, entryId: string) =>
+  apiRequest<BattleView>(`/battles/${battleId}/vote`, {
+    method: 'POST',
+    body: JSON.stringify({ entryId }),
   })
