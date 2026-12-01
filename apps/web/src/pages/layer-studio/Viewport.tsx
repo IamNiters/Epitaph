@@ -41,6 +41,7 @@ export function Viewport({
   const docCanvas = useRef<HTMLCanvasElement>(null)
   const antsCanvas = useRef<HTMLCanvasElement>(null)
   const overlayRef = useRef<HTMLCanvasElement>(null)
+  const brushRingRef = useRef<HTMLDivElement>(null)
   const session = useRef<ToolSession | null>(null)
   const pointer = useRef<{ sx: number; sy: number } | null>(null)
   const [cursor, setCursor] = useState('default')
@@ -48,16 +49,44 @@ export function Viewport({
   const [vpSize, setVpSize] = useState({ w: 0, h: 0 })
   const fitted = useRef('')
 
+  const getDocProjection = useCallback(() => {
+    const wrap = wrapRef.current
+    const doc = docCanvas.current
+    if (!wrap) return { ox: e.view.x, oy: e.view.y, sx: e.view.zoom, sy: e.view.zoom, w: 0, h: 0 }
+    const wrapRect = wrap.getBoundingClientRect()
+    const docRect = doc?.getBoundingClientRect()
+    if (docRect && docRect.width > 0 && docRect.height > 0 && e.doc.width > 0 && e.doc.height > 0) {
+      return {
+        ox: docRect.left - wrapRect.left,
+        oy: docRect.top - wrapRect.top,
+        sx: docRect.width / e.doc.width,
+        sy: docRect.height / e.doc.height,
+        w: wrapRect.width,
+        h: wrapRect.height,
+      }
+    }
+    return { ox: e.view.x, oy: e.view.y, sx: e.view.zoom, sy: e.view.zoom, w: wrapRect.width, h: wrapRect.height }
+  }, [e])
+
   const toInfo = useCallback(
     (ev: { clientX: number; clientY: number; pressure?: number; pointerType?: string; shiftKey: boolean; altKey: boolean; ctrlKey: boolean; metaKey: boolean }): PointerInfo => {
       const rect = wrapRef.current!.getBoundingClientRect()
       const sx = ev.clientX - rect.left
       const sy = ev.clientY - rect.top
+      const docRect = docCanvas.current?.getBoundingClientRect()
+      const x =
+        docRect && docRect.width > 0 && e.doc.width > 0
+          ? ((ev.clientX - docRect.left) / docRect.width) * e.doc.width
+          : (sx - e.view.x) / e.view.zoom
+      const y =
+        docRect && docRect.height > 0 && e.doc.height > 0
+          ? ((ev.clientY - docRect.top) / docRect.height) * e.doc.height
+          : (sy - e.view.y) / e.view.zoom
       return {
         sx,
         sy,
-        x: (sx - e.view.x) / e.view.zoom,
-        y: (sy - e.view.y) / e.view.zoom,
+        x,
+        y,
         pressure: ev.pressure ?? 0.5,
         pointerType: ev.pointerType ?? 'mouse',
         shift: ev.shiftKey,
@@ -68,15 +97,37 @@ export function Viewport({
     [e],
   )
 
+  const syncBrushRing = useCallback(() => {
+    const ring = brushRingRef.current
+    if (!ring) return
+    const p = pointer.current
+    if (!p || !PAINT_TOOLS.has(e.tool) || spaceHeld || e.transform?.handles) {
+      ring.style.display = 'none'
+      return
+    }
+    const proj = getDocProjection()
+    const diameter = e.options.size * proj.sx
+    if (diameter <= 6) {
+      ring.style.display = 'none'
+      return
+    }
+    ring.style.display = 'block'
+    ring.style.width = `${diameter}px`
+    ring.style.height = `${diameter}px`
+    ring.style.transform = `translate3d(${p.sx - diameter / 2}px, ${p.sy - diameter / 2}px, 0)`
+  }, [e, spaceHeld, getDocProjection])
+
   // --- Overlay (screen space) -------------------------------------------------------------
 
   const drawOverlay = useCallback(() => {
+    syncBrushRing()
     const canvas = overlayRef.current
     const wrap = wrapRef.current
     if (!canvas || !wrap) return
     const dpr = window.devicePixelRatio || 1
-    const w = wrap.clientWidth
-    const h = wrap.clientHeight
+    const proj = getDocProjection()
+    const w = proj.w || wrap.clientWidth
+    const h = proj.h || wrap.clientHeight
     if (w < 1 || h < 1) return
     const bw = Math.max(1, Math.round(w * dpr))
     const bh = Math.max(1, Math.round(h * dpr))
@@ -87,8 +138,10 @@ export function Viewport({
     const c = ctx2d(canvas)
     c.setTransform(bw / w, 0, 0, bh / h, 0, 0)
     c.clearRect(0, 0, w, h)
-    const { zoom, x: vx, y: vy } = e.view
-    const S = (x: number, y: number): [number, number] => [x * zoom + vx, y * zoom + vy]
+    const zoom = proj.sx
+    const vx = proj.ox
+    const vy = proj.oy
+    const S = (x: number, y: number): [number, number] => [x * proj.sx + vx, y * proj.sy + vy]
 
     // Optional composition grid over document bounds.
     if (showGrid) {
@@ -202,21 +255,11 @@ export function Viewport({
       c.stroke()
     }
 
-    // Brush cursor.
+    // Small brush crosshair fallback (larger rings are rendered via .ls-brush-cursor DOM element).
     const p = pointer.current
     if (p && PAINT_TOOLS.has(e.tool) && !spaceHeld && !e.transform?.handles) {
       const r = (e.options.size * zoom) / 2
-      if (r > 3) {
-        c.beginPath()
-        c.arc(p.sx, p.sy, r, 0, Math.PI * 2)
-        c.lineWidth = 1
-        c.strokeStyle = 'rgba(0,0,0,0.75)'
-        c.stroke()
-        c.beginPath()
-        c.arc(p.sx, p.sy, Math.max(1, r - 1), 0, Math.PI * 2)
-        c.strokeStyle = 'rgba(255,255,255,0.85)'
-        c.stroke()
-      } else {
+      if (r <= 3) {
         c.strokeStyle = '#000'
         c.beginPath()
         c.moveTo(p.sx - 6, p.sy)
@@ -226,7 +269,7 @@ export function Viewport({
         c.stroke()
       }
     }
-  }, [e, spaceHeld, showGrid])
+  }, [e, spaceHeld, showGrid, getDocProjection, syncBrushRing])
 
   // Composite + overlay on every editor render request.
   useEffect(() => {
@@ -264,6 +307,11 @@ export function Viewport({
     }, 160)
     return () => window.clearInterval(id)
   }, [e, e.selectionEdges, e.doc.width, e.doc.height])
+
+  // Keep brush ring synced after any React render (zoom, tool switch, size change).
+  useLayoutEffect(() => {
+    syncBrushRing()
+  }, [revision, syncBrushRing])
 
   // Fit the document when a new one is loaded or its size changes.
   useLayoutEffect(() => {
@@ -333,6 +381,8 @@ export function Viewport({
     if (ev.button === 2) return
     wrapRef.current?.setPointerCapture(ev.pointerId)
     const info = toInfo(ev)
+    pointer.current = { sx: info.sx, sy: info.sy }
+    syncBrushRing()
     if (ev.button === 1 || spaceHeld) {
       const v0 = { ...e.view }
       session.current = {
@@ -350,10 +400,20 @@ export function Viewport({
     pointer.current = { sx: info.sx, sy: info.sy }
     e.setCursor({ x: Math.floor(info.x), y: Math.floor(info.y) })
     if (session.current) {
-      // Coalesced events give smoother strokes with pens.
-      const events = ev.nativeEvent.getCoalescedEvents?.() ?? []
-      if (events.length > 1) for (const ce of events) session.current.move(toInfo(ce))
-      else session.current.move(info)
+      // Coalesced events give smoother strokes with pens; filter out bogus/0,0 driver points.
+      const raw = ev.nativeEvent.getCoalescedEvents?.() ?? []
+      const valid = raw.filter(
+        (ce) =>
+          Number.isFinite(ce.clientX) &&
+          Number.isFinite(ce.clientY) &&
+          !(ce.clientX === 0 && ce.clientY === 0 && (ev.clientX !== 0 || ev.clientY !== 0)) &&
+          Math.hypot(ce.clientX - ev.clientX, ce.clientY - ev.clientY) < 400,
+      )
+      if (valid.length > 1) {
+        for (const ce of valid) session.current.move(toInfo(ce))
+      } else {
+        session.current.move(info)
+      }
     } else {
       setCursor(cursorFor(info))
     }
@@ -413,6 +473,7 @@ export function Viewport({
         <canvas ref={antsCanvas} width={e.doc.width} height={e.doc.height} style={{ imageRendering: 'pixelated' }} />
       </div>
       <canvas ref={overlayRef} className="ls-overlay" />
+      <div ref={brushRingRef} className="ls-brush-cursor" aria-hidden="true" />
       {showRulers && <RulersOverlay editor={e} width={vpSize.w} height={vpSize.h} revision={revision} />}
 
       {compareOriginal && <div className="ls-compare-badge">Aperçu calque d’origine</div>}
