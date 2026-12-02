@@ -12,6 +12,7 @@ import {
   Plus,
   Sparkles,
   Sun,
+  Trash2,
 } from 'lucide-react'
 import { fetchSources, formatCredits, type PaymentSource } from '../../api/billing'
 import { isApiError, type UpdateProfilePayload, type User } from '../../api/client'
@@ -19,6 +20,7 @@ import { listClasses, type Classroom } from '../../api/education'
 import {
   createProject,
   createWorkflow,
+  deleteWorkflow,
   fetchCatalog,
   fetchGeneration,
   fetchWorkflow,
@@ -631,6 +633,28 @@ function Studio({
     updateUrl({ project: projectId, workflow: wf.id, tab: 'studio' })
   }
 
+  async function handleDeleteWorkflow() {
+    if (!projectId || !workflowId) return
+    const current = workflows.find((w) => w.id === workflowId)
+    const label = (name.trim() || current?.name) ?? 'ce workflow'
+    if (!window.confirm(`Supprimer « ${label} » ? Cette action est définitive.`)) return
+    // Drop unsaved edits and let a save in flight finish, so no save reaches a deleted workflow.
+    dirty.current = false
+    if (pendingSave.current) await pendingSave.current
+    try {
+      await deleteWorkflow(projectId, workflowId)
+      let remaining = workflows.filter((w) => w.id !== workflowId)
+      // The studio always shows a workflow: start a fresh one when the last is gone.
+      if (remaining.length === 0) {
+        remaining = [await createWorkflow(projectId, 'Mon premier workflow', starterGraph(catalog))]
+      }
+      setWorkflows(remaining)
+      updateUrl({ project: projectId, workflow: remaining[0].id })
+    } catch (e) {
+      setError(errorMessage(e))
+    }
+  }
+
   async function handleUpload(files: FileList | null) {
     const targetProject = galleryFolderFilter ?? projectId ?? projects[0]?.id
     if (!targetProject || !files?.length) return
@@ -750,6 +774,16 @@ function Studio({
                   className="w-7 h-7 rounded-lg bg-[#C8B5F5]/35 dark:bg-[#C8B5F5]/20 border border-[#C8B5F5]/65 text-stone-900 dark:text-[#ece6ff] flex items-center justify-center shrink-0"
                 >
                   <Plus size={13} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleDeleteWorkflow()}
+                  disabled={!graph}
+                  title="Supprimer ce workflow"
+                  aria-label="Supprimer ce workflow"
+                  className="w-7 h-7 rounded-lg border border-stone-200/80 dark:border-white/10 text-stone-500 dark:text-stone-400 hover:text-red-600 hover:border-red-300 hover:bg-red-50 dark:hover:text-red-300 dark:hover:border-red-400/40 dark:hover:bg-red-500/10 disabled:opacity-40 disabled:pointer-events-none flex items-center justify-center shrink-0"
+                >
+                  <Trash2 size={13} />
                 </button>
                 {graph && (
                   <input

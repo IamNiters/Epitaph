@@ -82,7 +82,9 @@ pub fn router(state: AppState) -> Router {
         )
         .route(
             "/projects/{id}/workflows/{workflow_id}",
-            get(workflows::get).patch(workflows::update),
+            get(workflows::get)
+                .patch(workflows::update)
+                .delete(workflows::delete),
         )
         .route("/media/{id}/content", get(media::content))
         // Signed temporary links for AI providers (no session)
