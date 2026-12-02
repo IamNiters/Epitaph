@@ -24,6 +24,7 @@ import {
   defaultOptions,
   inputPorts,
   nextLabel,
+  nodeWidth,
   outputPorts,
   portPosition,
   pruneEdges,
@@ -49,6 +50,7 @@ interface GraphCanvasProps {
   /** The user's media and an upload handler for media nodes. */
   media?: Media[]
   onUploadMedia?: (file: File) => Promise<Media | null>
+  account?: string
 }
 
 type Drag =
@@ -86,6 +88,7 @@ export function GraphCanvas({
   blockedReason,
   media,
   onUploadMedia,
+  account,
 }: GraphCanvasProps) {
   const containerRef = useRef<HTMLDivElement>(null)
   const graphRef = useRef(graph)
@@ -269,7 +272,7 @@ export function GraphCanvas({
     }
     const minX = Math.min(...g.nodes.map((n) => n.position.x))
     const minY = Math.min(...g.nodes.map((n) => n.position.y))
-    const maxX = Math.max(...g.nodes.map((n) => n.position.x + NODE_WIDTH))
+    const maxX = Math.max(...g.nodes.map((n) => n.position.x + nodeWidth(n)))
     const maxY = Math.max(...g.nodes.map((n) => n.position.y + 360))
     const pad = 80
     const zoom = Math.min(
@@ -626,6 +629,18 @@ export function GraphCanvas({
             blockedReason={blockedReason}
             media={media}
             onUploadMedia={onUploadMedia}
+            account={account}
+            onSaveOutputVersion={node.type === 'output' && onUploadMedia ? async (file) => {
+              const version = await onUploadMedia(file)
+              if (!version) return null
+              const current = graphRef.current
+              const nodes = current.nodes.map((item) => item.id === node.id && item.type === 'output' ? {
+                ...item,
+                data: { ...item.data, width: NODE_WIDTH, versions: [...(item.data.versions ?? []), { id: version.id, kind: version.kind }] },
+              } : item)
+              onChange({ ...current, nodes })
+              return version
+            } : undefined}
             onDelete={() => {
               onChange(removeNode(graph, node.id))
               setSelectedNode(null)

@@ -882,6 +882,7 @@ function Studio({
                 <GraphCanvas
                   graph={graph}
                   catalog={catalog}
+                  account={user.id}
                   preferredModels={preferredModels}
                   onOpenSettings={() => updateUrl({ tab: 'parametres' })}
                   onChange={changeGraph}
