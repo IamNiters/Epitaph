@@ -32,8 +32,8 @@ export interface PromptData {
   text: string
 }
 
-/** An image of the user's media library, used as input of generators. */
-export interface ImageData {
+/** A media item from the user's library, used as input of generators. */
+export interface MediaData {
   mediaId?: string
   name?: string
 }
@@ -57,7 +57,7 @@ export type OutputData = Record<string, never>
 
 export type GraphNode =
   | { id: string; type: 'prompt'; label: string; position: Point; data: PromptData }
-  | { id: string; type: 'image'; label: string; position: Point; data: ImageData }
+  | { id: string; type: 'image' | 'video'; label: string; position: Point; data: MediaData }
   | { id: string; type: 'generate'; label: string; position: Point; data: GenerateData }
   | { id: string; type: 'output'; label: string; position: Point; data: OutputData }
 
@@ -88,6 +88,7 @@ export interface Port {
   /** Accepted types for inputs (outputs have exactly `type`). */
   accepts: PortType[]
   label: string
+  max?: number
 }
 
 // --- Layout constants (ports sit at fixed offsets so wires need no DOM measuring)
@@ -100,19 +101,27 @@ export function inputPorts(node: GraphNode, catalog: CatalogModel[]): Port[] {
   switch (node.type) {
     case 'prompt':
     case 'image':
+    case 'video':
       return []
     case 'generate': {
       const model = catalog.find((m) => m.id === node.data.model)
-      const needsPrompt = model ? model.promptRequired : node.data.kind !== 'upscale'
-      const ports: Port[] = needsPrompt ? [{ id: 'prompt', type: 'prompt', accepts: ['prompt'], label: 'Prompt' }] : []
+      const acceptsPrompt = model ? model.promptRequired || model.requiresReferenceVideo : node.data.kind !== 'upscale'
+      const ports: Port[] = acceptsPrompt ? [{ id: 'prompt', type: 'prompt', accepts: ['prompt'], label: 'Prompt' }] : []
       const images = model?.imageInputs ?? { min: node.data.kind === 'upscale' ? 1 : 0, max: 1 }
       if (images.max > 0) {
         ports.push({
           id: 'images',
           type: 'image',
           accepts: ['image'],
-          label: images.min > 0 ? 'Image' : images.max > 1 ? `Images (option, ${images.max} max)` : 'Image (option)',
+          label: model?.frameInputs ? 'Image de début' : node.data.kind === 'upscale' ? 'Image à agrandir' : 'Images de référence',
+          max: model?.frameInputs ? 1 : images.max,
         })
+      }
+      if (model?.frameInputs === 2) {
+        ports.push({ id: 'endFrame', type: 'image', accepts: ['image'], label: 'Image de fin', max: 1 })
+      }
+      if (model?.requiresReferenceVideo) {
+        ports.push({ id: 'referenceVideo', type: 'video', accepts: ['video'], label: 'Vidéo de référence', max: 1 })
       }
       return ports
     }
@@ -126,7 +135,8 @@ export function outputPorts(node: GraphNode): Port[] {
     case 'prompt':
       return [{ id: 'prompt', type: 'prompt', accepts: ['prompt'], label: 'Prompt' }]
     case 'image':
-      return [{ id: 'image', type: 'image', accepts: ['image'], label: 'Image' }]
+    case 'video':
+      return [{ id: node.type, type: node.type, accepts: [node.type], label: PORT_LABELS[node.type] }]
     case 'generate': {
       const type: PortType = node.data.kind === 'video' ? 'video' : 'image'
       return [{ id: type, type, accepts: [type], label: PORT_LABELS[type] }]
@@ -164,6 +174,7 @@ const NODE_TITLES: Record<string, string> = {
   video: 'VIDEO GEN',
   upscale: 'UPSCALE',
   media: 'IMAGE',
+  videoMedia: 'VIDÉO',
   output: 'SORTIES',
 }
 
@@ -222,9 +233,20 @@ export function starterGraph(catalog: CatalogModel[]): Graph {
 /** Accepts anything the API returns and fills in what an older graph may lack. */
 export function normalizeGraph(raw: unknown): Graph {
   const g = (raw ?? {}) as Partial<Graph>
+  const nodes = Array.isArray(g.nodes) ? g.nodes.filter((n) => n && n.id && n.position) : []
+  const edges = Array.isArray(g.edges) ? [...g.edges] : []
+  for (const node of nodes) {
+    if (node.type !== 'generate' || !['veo3-fast', 'veo3-quality'].includes(node.data.model)) continue
+    if (edges.some((edge) => edge.target === node.id && edge.targetHandle === 'endFrame')) continue
+    const legacy = edges.filter((edge) => edge.target === node.id && edge.targetHandle === 'images')
+    if (legacy.length === 2) {
+      const index = edges.indexOf(legacy[1])
+      edges[index] = { ...legacy[1], targetHandle: 'endFrame' }
+    }
+  }
   return {
-    nodes: Array.isArray(g.nodes) ? (g.nodes as GraphNode[]).filter((n) => n && n.id && n.position) : [],
-    edges: Array.isArray(g.edges) ? g.edges : [],
+    nodes,
+    edges,
     nodeCounters: g.nodeCounters ?? {},
     viewport: g.viewport ?? { x: 0, y: 0, zoom: 1 },
   }
@@ -257,28 +279,50 @@ export function canConnect(
   const out = outputPorts(s).find((p) => p.id === source.handle)
   const inp = inputPorts(t, catalog).find((p) => p.id === target.handle)
   if (!out || !inp || !inp.accepts.includes(out.type)) return false
-  if (t.type === 'generate' && inp.id === 'images') {
-    const max = catalog.find((model) => model.id === t.data.model)?.imageInputs.max ?? 1
+  if (inp.max && inp.max > 1) {
     const count = graph.edges.filter((edge) => edge.target === t.id && edge.targetHandle === inp.id).length
-    if (max > 1 && count >= max) return false
+    if (count >= inp.max) return false
   }
   return true
 }
 
-/** Media ids wired into a generator's image input: image nodes, and the
- *  first image produced by upstream generators (e.g. IMAGE GEN → UPSCALE). */
-export function imagesFor(graph: Graph, nodeId: string): string[] {
+/** Media IDs from library nodes or the first matching output of upstream generators. */
+export function mediaForInput(graph: Graph, nodeId: string, handle: string, kind: 'image' | 'video'): string[] {
   return graph.edges
-    .filter((e) => e.target === nodeId && e.targetHandle === 'images')
+    .filter((e) => e.target === nodeId && e.targetHandle === handle && e.sourceHandle === kind)
     .flatMap((e) => {
       const source = graph.nodes.find((n) => n.id === e.source)
-      if (source?.type === 'image') return source.data.mediaId ? [source.data.mediaId] : []
+      if (source?.type === kind) return source.data.mediaId ? [source.data.mediaId] : []
       if (source?.type === 'generate') {
-        const first = source.data.outputs?.find((o) => o.kind === 'image')
+        const first = source.data.outputs?.find((o) => o.kind === kind)
         return first ? [first.id] : []
       }
       return []
     })
+}
+
+export function imagesFor(graph: Graph, nodeId: string): string[] {
+  return [
+    ...mediaForInput(graph, nodeId, 'images', 'image'),
+    ...mediaForInput(graph, nodeId, 'endFrame', 'image'),
+  ]
+}
+
+export function generationInputError(graph: Graph, nodeId: string, model: CatalogModel): string | null {
+  const start = mediaForInput(graph, nodeId, 'images', 'image')
+  const end = mediaForInput(graph, nodeId, 'endFrame', 'image')
+  if (end.length && !start.length) return 'Ajoutez une image de début avant l’image de fin.'
+  const count = start.length + end.length
+  if (count < model.imageInputs.min) {
+    return model.frameInputs ? 'Ajoutez une image de début.' : `Ajoutez au moins ${model.imageInputs.min} image(s) de référence.`
+  }
+  if (count > model.imageInputs.max || (model.frameInputs && start.length > 1)) {
+    return `Vérifiez les connexions : ce modèle accepte ${model.imageInputs.max} image(s) en entrée.`
+  }
+  if (model.requiresReferenceVideo && !mediaForInput(graph, nodeId, 'referenceVideo', 'video').length) {
+    return 'Ajoutez une vidéo de référence.'
+  }
+  return null
 }
 
 /** Adds an edge; single-input ports replace their previous wire. SORTIES and
@@ -286,7 +330,7 @@ export function imagesFor(graph: Graph, nodeId: string): string[] {
 export function connect(graph: Graph, edge: Omit<GraphEdge, 'id'>, maxImages = 1): Graph {
   const target = graph.nodes.find((n) => n.id === edge.target)
   const sameInput = graph.edges.filter((e) => e.target === edge.target && e.targetHandle === edge.targetHandle)
-  const multi = target?.type === 'output' || (edge.targetHandle === 'images' && maxImages > 1)
+  const multi = target?.type === 'output' || maxImages > 1
   const duplicate = graph.edges.some(
     (e) =>
       e.source === edge.source &&

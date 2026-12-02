@@ -30,6 +30,7 @@ pub struct CreateBody {
     /// `imageInputs` in the catalog). Sent to the provider as signed links.
     #[serde(default)]
     input_media_ids: Vec<Uuid>,
+    reference_video_media_id: Option<Uuid>,
     /// Payment source from `GET /billing/sources`; defaults to the first one
     /// (own key, then classes, then organizations).
     billing: Option<BillingChoice>,
@@ -65,7 +66,11 @@ pub async fn create(
         "prompt",
         &body.prompt,
         usize::from(model.prompt_required),
-        4000,
+        if model.requires_reference_video() {
+            2500
+        } else {
+            4000
+        },
     )?;
     let mut options = catalog::resolve_options(model, body.options.as_ref())?;
     let inputs = model.image_inputs;
@@ -84,6 +89,25 @@ pub async fn create(
         if m.kind != "image" {
             return Err(AppError::Validation("input media must be images".into()));
         }
+    }
+    if model.requires_reference_video() != body.reference_video_media_id.is_some() {
+        return Err(AppError::Validation(if model.requires_reference_video() {
+            "Ce modèle exige une vidéo de référence.".into()
+        } else {
+            "Ce modèle ne prend pas de vidéo de référence.".into()
+        }));
+    }
+    if let Some(id) = body.reference_video_media_id {
+        let m = media::find_readable(&state.db, auth.id, id).await?;
+        if m.kind != "video"
+            || !matches!(m.content_type.as_str(), "video/mp4" | "video/quicktime")
+            || m.size_bytes > 100_000_000
+        {
+            return Err(AppError::Validation(
+                "La vidéo de référence doit être un fichier MP4 ou MOV de 100 Mo maximum.".into(),
+            ));
+        }
+        options.insert("referenceVideoMediaId".into(), id.to_string());
     }
     if !body.input_media_ids.is_empty() {
         // Kept on the job so the studio can show which images were used.
@@ -185,9 +209,12 @@ pub async fn create(
         prompt,
         options: options
             .into_iter()
-            .filter(|(k, _)| k != "inputMediaIds")
+            .filter(|(k, _)| !matches!(k.as_str(), "inputMediaIds" | "referenceVideoMediaId"))
             .collect(),
         image_urls,
+        reference_video_url: body
+            .reference_video_media_id
+            .map(|id| media_links::signed_url(secrets, &state.config.public_app_url, id)),
     };
     match state.ai.submit(&api_key, &request).await {
         Ok(task_id) => {

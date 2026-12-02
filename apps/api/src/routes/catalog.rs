@@ -25,6 +25,8 @@ pub struct ModelView {
     credits_estimate: f64,
     resolution_credits: BTreeMap<&'static str, f64>,
     market_slug: &'static str,
+    frame_inputs: usize,
+    requires_reference_video: bool,
 }
 
 #[derive(Serialize)]
@@ -64,6 +66,8 @@ pub async fn models(State(state): State<AppState>) -> Json<CatalogResponse> {
                     credits_estimate,
                     resolution_credits,
                     market_slug: market_slug(spec.id),
+                    frame_inputs: spec.frame_inputs(),
+                    requires_reference_video: spec.requires_reference_video(),
                 }
             })
             .collect(),

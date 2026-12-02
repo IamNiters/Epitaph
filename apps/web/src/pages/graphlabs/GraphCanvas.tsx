@@ -46,9 +46,9 @@ interface GraphCanvasProps {
   onRun: (nodeId: string) => void
   /** Disables generation with this explanation (demo). */
   blockedReason?: string
-  /** The user's media and an upload handler, for IMAGE nodes. */
+  /** The user's media and an upload handler for media nodes. */
   media?: Media[]
-  onUploadImage?: (file: File) => Promise<Media | null>
+  onUploadMedia?: (file: File) => Promise<Media | null>
 }
 
 type Drag =
@@ -59,6 +59,7 @@ type Drag =
 const ADDABLE = [
   { key: 'prompt', label: 'Texte (prompt)', icon: Type, hint: 'Décrire l’image ou la vidéo' },
   { key: 'media', label: 'Image (galerie ou import)', icon: ImagePlus, hint: 'Une de vos images comme référence' },
+  { key: 'videoMedia', label: 'Vidéo (galerie ou import)', icon: Film, hint: 'Une vidéo de référence' },
   { key: 'image', label: 'Génération d’image', icon: ImageIcon, hint: 'Créer ou retoucher une image' },
   { key: 'video', label: 'Génération vidéo', icon: Film, hint: 'Depuis un texte ou des images' },
   { key: 'upscale', label: 'Agrandissement', icon: Wand2, hint: 'Augmenter la résolution' },
@@ -67,11 +68,9 @@ const ADDABLE = [
 
 type AddableKey = (typeof ADDABLE)[number]['key']
 
-/** How many images a generator's image input accepts. */
-function maxImagesOf(graph: Graph, catalog: CatalogModel[], nodeId: string): number {
+function inputCapacity(graph: Graph, catalog: CatalogModel[], nodeId: string, handle: string): number {
   const node = graph.nodes.find((n) => n.id === nodeId)
-  if (node?.type !== 'generate') return 1
-  return catalog.find((m) => m.id === node.data.model)?.imageInputs.max ?? 1
+  return node ? inputPorts(node, catalog).find((port) => port.id === handle)?.max ?? 1 : 1
 }
 
 const MIN_ZOOM = 0.35
@@ -86,7 +85,7 @@ export function GraphCanvas({
   onRun,
   blockedReason,
   media,
-  onUploadImage,
+  onUploadMedia,
 }: GraphCanvasProps) {
   const containerRef = useRef<HTMLDivElement>(null)
   const graphRef = useRef(graph)
@@ -176,7 +175,7 @@ export function GraphCanvas({
                   target: dest.nodeId,
                   targetHandle: dest.handle,
                 },
-                maxImagesOf(g, catalog, dest.nodeId),
+                inputCapacity(g, catalog, dest.nodeId, dest.handle),
               ),
             )
           }
@@ -303,12 +302,13 @@ export function GraphCanvas({
     setMenuOpen(false)
   }
 
-  function addImageReference(targetId: string) {
+  function addMediaReference(targetId: string, handle: string) {
     const g = graphRef.current
     const target = g.nodes.find((node) => node.id === targetId)
-    if (!target || !inputPorts(target, catalog).some((port) => port.id === 'images')) return
-    const max = maxImagesOf(g, catalog, targetId)
-    if (g.edges.filter((edge) => edge.target === targetId && edge.targetHandle === 'images').length >= max) return
+    const port = target && inputPorts(target, catalog).find((input) => input.id === handle)
+    if (!target || !port?.max || port.type === 'prompt') return
+    const max = port.max
+    if (g.edges.filter((edge) => edge.target === targetId && edge.targetHandle === handle).length >= max) return
 
     const position = { x: target.position.x - NODE_WIDTH - 80, y: target.position.y }
     while (g.nodes.some((node) =>
@@ -317,7 +317,7 @@ export function GraphCanvas({
     )) {
       position.y += 280
     }
-    const [node, nodeCounters] = makeNode(g, 'media', position)
+    const [node, nodeCounters] = makeNode(g, port.type === 'video' ? 'videoMedia' : 'media', position)
     const bounds = containerRef.current?.getBoundingClientRect()
     const { x, y, zoom } = g.viewport
     const left = position.x * zoom + x
@@ -326,7 +326,7 @@ export function GraphCanvas({
       ? { x: (bounds.width - NODE_WIDTH * zoom) / 2 - position.x * zoom, y: bounds.height / 4 - position.y * zoom, zoom }
       : g.viewport
     const next = { ...g, nodes: [...g.nodes, node], nodeCounters, viewport }
-    onChange(connect(next, { source: node.id, sourceHandle: 'image', target: targetId, targetHandle: 'images' }, max))
+    onChange(connect(next, { source: node.id, sourceHandle: port.type, target: targetId, targetHandle: handle }, max))
     setSelectedNode(node.id)
     setSelectedEdge(null)
   }
@@ -349,7 +349,7 @@ export function GraphCanvas({
         canConnect(next, catalog, { nodeId: grab.nodeId, handle: grab.handle }, { nodeId: node.id, handle: p.id }),
       )
       if (port) {
-        next = connect(next, { source: grab.nodeId, sourceHandle: grab.handle, target: node.id, targetHandle: port.id })
+        next = connect(next, { source: grab.nodeId, sourceHandle: grab.handle, target: node.id, targetHandle: port.id }, port.max)
       }
     } else {
       const port = outputPorts(node).find((p) =>
@@ -359,7 +359,7 @@ export function GraphCanvas({
         next = connect(
           next,
           { source: node.id, sourceHandle: port.id, target: grab.nodeId, targetHandle: grab.handle },
-          maxImagesOf(next, catalog, grab.nodeId),
+          inputCapacity(next, catalog, grab.nodeId, grab.handle),
         )
       }
     }
@@ -394,6 +394,8 @@ export function GraphCanvas({
       node = { id: uid('prompt'), type: 'prompt', label, position, data: { text: '' } }
     } else if (key === 'media') {
       node = { id: uid('img'), type: 'image', label, position, data: {} }
+    } else if (key === 'videoMedia') {
+      node = { id: uid('video'), type: 'video', label, position, data: {} }
     } else if (key === 'output') {
       node = { id: uid('out'), type: 'output', label, position, data: {} }
     } else {
@@ -465,7 +467,7 @@ export function GraphCanvas({
     if (!node) return
     // On single-input ports, dragging can move the existing wire.
     const collectsWires = node.type === 'output' ||
-      (grab.handle === 'images' && maxImagesOf(graph, catalog, node.id) > 1)
+      inputCapacity(graph, catalog, node.id, grab.handle) > 1
     if (grab.side === 'in' && !collectsWires) {
       const existing = graph.edges.find((x) => x.target === grab.nodeId && x.targetHandle === grab.handle)
       if (existing) {
@@ -618,12 +620,12 @@ export function GraphCanvas({
               )
               onChange(pruneEdges({ ...current, nodes }, catalog))
             }}
-            onAddImageReference={media && onUploadImage ? () => addImageReference(node.id) : undefined}
+            onAddMediaReference={media && onUploadMedia ? (handle) => addMediaReference(node.id, handle) : undefined}
             onRun={() => onRun(node.id)}
             onOpenSettings={onOpenSettings}
             blockedReason={blockedReason}
             media={media}
-            onUploadImage={onUploadImage}
+            onUploadMedia={onUploadMedia}
             onDelete={() => {
               onChange(removeNode(graph, node.id))
               setSelectedNode(null)

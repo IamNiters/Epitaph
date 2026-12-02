@@ -68,6 +68,7 @@ function localTasks(model: CatalogModel): string[] {
   return [
     ...(model.imageInputs.min === 0 ? [`Text to ${output}`] : []),
     ...(model.imageInputs.max > 0 ? [`Image to ${output}`, ...(model.kind === 'image' ? ['Image Editing'] : [])] : []),
+    ...(model.requiresReferenceVideo ? ['Video to Video'] : []),
   ]
 }
 
