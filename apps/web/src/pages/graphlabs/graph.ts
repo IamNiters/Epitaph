@@ -53,7 +53,7 @@ export interface GenerateData {
   outputs?: OutputRef[]
 }
 
-export type OutputData = Record<string, never>
+export type OutputData = { width?: number; versions?: OutputRef[] }
 
 export type GraphNode =
   | { id: string; type: 'prompt'; label: string; position: Point; data: PromptData }
@@ -94,6 +94,10 @@ export interface Port {
 // --- Layout constants (ports sit at fixed offsets so wires need no DOM measuring)
 
 export const NODE_WIDTH = 288
+export const MAX_OUTPUT_WIDTH = 960
+export const nodeWidth = (node: GraphNode) => node.type === 'output' && Number.isFinite(node.data.width)
+  ? Math.max(NODE_WIDTH, Math.min(MAX_OUTPUT_WIDTH, node.data.width!))
+  : NODE_WIDTH
 export const PORT_TOP = 58
 export const PORT_GAP = 30
 
@@ -148,7 +152,7 @@ export function outputPorts(node: GraphNode): Port[] {
 
 export function portPosition(node: GraphNode, index: number, side: 'in' | 'out'): Point {
   return {
-    x: node.position.x + (side === 'out' ? NODE_WIDTH : 0),
+    x: node.position.x + (side === 'out' ? nodeWidth(node) : 0),
     y: node.position.y + PORT_TOP + index * PORT_GAP,
   }
 }

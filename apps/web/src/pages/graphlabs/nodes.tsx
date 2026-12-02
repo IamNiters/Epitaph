@@ -1,9 +1,10 @@
 import { useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { AlertCircle, Film, Image as ImageIcon, ImagePlus, Inbox, Loader2, Play, Settings, SlidersHorizontal, Type, Upload, Wand2, X } from 'lucide-react'
 import { KieModelBrowser, MODEL_OPTION_LABELS } from './KieModelBrowser'
+import { clampOutputWidth, OutputMedia } from './OutputMedia'
 import { mediaUrl, type CatalogModel, type Media } from '../../api/studio'
 import {
-  NODE_WIDTH,
+  nodeWidth,
   PORT_COLORS,
   PORT_GAP,
   PORT_TOP,
@@ -45,6 +46,8 @@ interface NodeCardProps {
   media?: Media[]
   /** Uploads a file to the current project and returns the new media. */
   onUploadMedia?: (file: File) => Promise<Media | null>
+  account?: string
+  onSaveOutputVersion?: (file: File) => Promise<Media | null>
   onDelete: () => void
 }
 
@@ -79,7 +82,7 @@ export function NodeCard(props: NodeCardProps) {
     <div
       data-node-id={node.id}
       className="absolute select-none"
-      style={{ left: node.position.x, top: node.position.y, width: NODE_WIDTH }}
+      style={{ left: node.position.x, top: node.position.y, width: nodeWidth(node) }}
       onPointerDown={(e) => {
         stop(e)
         onSelect()
@@ -125,7 +128,7 @@ export function NodeCard(props: NodeCardProps) {
           {node.type === 'prompt' && <PromptBody {...props} node={node} />}
           {(node.type === 'image' || node.type === 'video') && <MediaBody {...props} node={node} />}
           {node.type === 'generate' && <GenerateBody {...props} node={node} graph={graph} />}
-          {node.type === 'output' && <OutputBody node={node} graph={graph} />}
+          {node.type === 'output' && <OutputBody {...props} node={node} />}
         </div>
 
         {inputs.map((port, i) => (
@@ -613,13 +616,22 @@ export function MediaGrid({ items }: { items: OutputRef[] }) {
   )
 }
 
-function OutputBody({ node, graph }: { node: Extract<GraphNode, { type: 'output' }>; graph: Graph }) {
-  const items = graph.edges
+function OutputBody({ node, graph, media, account, onChange, onSaveOutputVersion }: NodeCardProps & { node: Extract<GraphNode, { type: 'output' }> }) {
+  const linked = graph.edges
     .filter((e) => e.target === node.id)
     .map((e) => graph.nodes.find((n) => n.id === e.source))
-    .flatMap((n) => (n?.type === 'generate' ? (n.data.outputs ?? []) : []))
+    .flatMap((n): OutputRef[] => {
+      if (n?.type === 'generate') return n.data.outputs ?? []
+      if ((n?.type === 'image' || n?.type === 'video') && n.data.mediaId) {
+        return [{ id: n.data.mediaId, kind: n.type }]
+      }
+      return []
+    })
+  const items = [...new Map([...linked, ...(node.data.versions ?? [])].map((item) => [item.id, item])).values()]
   return items.length > 0 ? (
-    <MediaGrid items={items} />
+    <OutputMedia node={node} items={items} media={media} account={account} zoom={graph.viewport.zoom}
+      onResize={(width) => onChange({ ...node, data: { ...node.data, width: clampOutputWidth(width) } })}
+      onSaveVersion={onSaveOutputVersion} />
   ) : (
     <div className="h-28 rounded-xl border border-dashed border-stone-300/80 dark:border-white/15 flex items-center justify-center text-center px-4 text-[11px] text-stone-400">
       Branchez des générateurs : leurs résultats se rassemblent ici.
