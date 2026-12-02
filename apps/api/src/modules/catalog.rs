@@ -37,6 +37,20 @@ pub struct ImageInputs {
     pub max: usize,
 }
 
+impl ModelSpec {
+    pub fn frame_inputs(&self) -> usize {
+        match self.id {
+            "veo3-fast" | "veo3-quality" => 2,
+            "kling-2.6/image-to-video" => 1,
+            _ => 0,
+        }
+    }
+
+    pub fn requires_reference_video(&self) -> bool {
+        self.id == "kling-2.6/motion-control"
+    }
+}
+
 const FLUX_OPTIONS: &[OptionSpec] = &[
     OptionSpec {
         name: "aspectRatio",
@@ -263,6 +277,19 @@ pub const MODELS: &[ModelSpec] = &[
         options: VEO_OPTIONS,
     },
     ModelSpec {
+        id: "veo3-fast-reference",
+        kind: "video",
+        label: "Veo 3 Fast · Références",
+        description: "Crée une vidéo de huit secondes à partir d’une à trois images de référence.",
+        prompt_required: true,
+        image_inputs: ImageInputs { min: 1, max: 3 },
+        options: &[
+            choice("aspectRatio", &["16:9", "9:16"], "16:9"),
+            choice("duration", &["8"], "8"),
+            choice("resolution", &["720p", "1080p"], "720p"),
+        ],
+    },
+    ModelSpec {
         id: "kling-2.6/text-to-video",
         kind: "video",
         label: "Kling 2.6 · Texte vers vidéo",
@@ -288,6 +315,18 @@ pub const MODELS: &[ModelSpec] = &[
         prompt_required: true,
         image_inputs: ImageInputs { min: 1, max: 1 },
         options: &[KLING_DURATION, KLING_SOUND],
+    },
+    ModelSpec {
+        id: "kling-2.6/motion-control",
+        kind: "video",
+        label: "Kling 2.6 · Motion Control",
+        description: "Transfère les mouvements d’une vidéo de référence sur un personnage fourni en image.",
+        prompt_required: false,
+        image_inputs: ImageInputs { min: 1, max: 1 },
+        options: &[
+            choice("characterOrientation", &["video", "image"], "video"),
+            choice("resolution", &["720p", "1080p"], "720p"),
+        ],
     },
     ModelSpec {
         id: "image-upscale",
@@ -373,7 +412,7 @@ pub fn estimated_credits(
             };
             base + 0.5 * image_count as f64
         }
-        "veo3-fast" => match opt("resolution") {
+        "veo3-fast" | "veo3-fast-reference" => match opt("resolution") {
             "1080p" => 65.0,
             _ => 60.0,
         },
@@ -381,6 +420,20 @@ pub fn estimated_credits(
             "1080p" => 255.0,
             _ => 250.0,
         },
+        "kling-2.6/motion-control" => {
+            // The input clip sets the duration. Reserve up to the allowed maximum.
+            let seconds = if opt("characterOrientation") == "image" {
+                10.0
+            } else {
+                30.0
+            };
+            let rate = if opt("resolution") == "1080p" {
+                20.2
+            } else {
+                12.6
+            };
+            seconds * rate
+        }
         "kling-2.6/text-to-video" | "kling-2.6/image-to-video" => {
             let duration_factor = if opt("duration") == "10" { 2.0 } else { 1.0 };
             let audio_factor = if opt("sound") == "true" { 2.0 } else { 1.0 };
@@ -412,8 +465,9 @@ pub fn market_slug(id: &str) -> &'static str {
         "minimax-h3/text-to-image" | "minimax-h3/image-edit" => "minimax-h3-image",
         "flux-3/klein-text-to-image" | "flux-3/klein-edit-image" => "flux-3",
         "kling-4-0/image" => "kling-image-4-0",
-        "veo3-fast" | "veo3-quality" => "veo-3-1",
+        "veo3-fast" | "veo3-quality" | "veo3-fast-reference" => "veo-3-1",
         "kling-2.6/text-to-video" | "kling-2.6/image-to-video" => "kling-2-6",
+        "kling-2.6/motion-control" => "kling-2.6-motion-control",
         "image-upscale" => "image-upscaler",
         _ => "",
     }

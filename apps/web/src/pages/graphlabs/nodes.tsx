@@ -7,8 +7,9 @@ import {
   PORT_COLORS,
   PORT_GAP,
   PORT_TOP,
-  imagesFor,
+  generationInputError,
   inputPorts,
+  mediaForInput,
   outputPorts,
   promptFor,
   type GenerateData,
@@ -35,15 +36,15 @@ interface NodeCardProps {
   onDragStart: (event: ReactPointerEvent) => void
   onPortDown: (event: ReactPointerEvent, grab: PortGrab) => void
   onChange: (node: GraphNode) => void
-  onAddImageReference?: () => void
+  onAddMediaReference?: (handle: string) => void
   onRun: () => void
   onOpenSettings?: () => void
   /** Shown instead of the run button when generation is not possible (e.g. demo). */
   blockedReason?: string
-  /** The user's media, to pick an image for IMAGE nodes (absent in the demo). */
+  /** The user's library (absent in the demo). */
   media?: Media[]
   /** Uploads a file to the current project and returns the new media. */
-  onUploadImage?: (file: File) => Promise<Media | null>
+  onUploadMedia?: (file: File) => Promise<Media | null>
   onDelete: () => void
 }
 
@@ -67,6 +68,8 @@ export function NodeCard(props: NodeCardProps) {
       ? PORT_COLORS.prompt
       : node.type === 'image'
         ? PORT_COLORS.image
+        : node.type === 'video'
+          ? PORT_COLORS.video
       : node.type === 'generate'
         ? PORT_COLORS[node.data.kind === 'video' ? 'video' : 'image']
         : '#F5D99A'
@@ -120,7 +123,7 @@ export function NodeCard(props: NodeCardProps) {
 
         <div className="p-3.5">
           {node.type === 'prompt' && <PromptBody {...props} node={node} />}
-          {node.type === 'image' && <ImageBody {...props} node={node} />}
+          {(node.type === 'image' || node.type === 'video') && <MediaBody {...props} node={node} />}
           {node.type === 'generate' && <GenerateBody {...props} node={node} graph={graph} />}
           {node.type === 'output' && <OutputBody node={node} graph={graph} />}
         </div>
@@ -199,28 +202,32 @@ function PortHandle({
   )
 }
 
-function ImageBody({ node, media, onUploadImage, onChange }: NodeCardProps & { node: Extract<GraphNode, { type: 'image' }> }) {
+function MediaBody({ node, media, onUploadMedia, onChange }: NodeCardProps & { node: Extract<GraphNode, { type: 'image' | 'video' }> }) {
   const [picking, setPicking] = useState(false)
   const [uploading, setUploading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
-  const images = (media ?? []).filter((m) => m.kind === 'image')
+  const isVideo = node.type === 'video'
+  const items = (media ?? []).filter((m) => m.kind === node.type &&
+    (!isVideo || ['video/mp4', 'video/quicktime'].includes(m.contentType)))
   const choose = (m: Media) => {
     onChange({ ...node, data: { mediaId: m.id, name: m.originalFilename } })
     setPicking(false)
   }
 
-  if (!media || !onUploadImage) {
+  if (!media || !onUploadMedia) {
     return (
       <div className="h-28 rounded-xl border border-dashed border-stone-300/80 dark:border-white/15 flex items-center justify-center text-center px-4 text-[11px] text-stone-400">
-        Connectez-vous pour utiliser vos images (galerie ou import).
+        Connectez-vous pour utiliser vos médias (galerie ou import).
       </div>
     )
   }
 
   return (
     <div className="flex flex-col gap-2" onPointerDown={stop}>
-      {node.data.mediaId ? (
+      {node.data.mediaId ? isVideo ? (
+        <video src={mediaUrl(node.data.mediaId)} controls playsInline preload="metadata" className="w-full aspect-video rounded-xl bg-stone-900" />
+      ) : (
         <img
           src={mediaUrl(node.data.mediaId)}
           alt={node.data.name ?? 'Image d’entrée'}
@@ -228,7 +235,7 @@ function ImageBody({ node, media, onUploadImage, onChange }: NodeCardProps & { n
         />
       ) : (
         <div className="h-24 rounded-xl border border-dashed border-stone-300/80 dark:border-white/15 flex items-center justify-center text-center px-4 text-[11px] text-stone-400">
-          Choisissez une image de votre galerie ou importez-en une.
+          {isVideo ? 'Choisissez ou importez une vidéo MP4 ou MOV.' : 'Choisissez une image de votre galerie ou importez-en une.'}
         </div>
       )}
       {node.data.name && <p className="text-[10px] text-stone-500 truncate">{node.data.name}</p>}
@@ -251,7 +258,7 @@ function ImageBody({ node, media, onUploadImage, onChange }: NodeCardProps & { n
         <input
           ref={fileRef}
           type="file"
-          accept="image/png,image/jpeg,image/webp"
+          accept={isVideo ? 'video/mp4,video/quicktime,.mov,.mp4' : 'image/png,image/jpeg,image/webp'}
           className="hidden"
           onChange={async (e) => {
             const file = e.target.files?.[0]
@@ -260,7 +267,7 @@ function ImageBody({ node, media, onUploadImage, onChange }: NodeCardProps & { n
             setUploading(true)
             setError(null)
             try {
-              const created = await onUploadImage(file)
+              const created = await onUploadMedia(file)
               if (created) choose(created)
             } catch (err) {
               setError(err instanceof Error ? err.message : 'Import impossible.')
@@ -273,10 +280,10 @@ function ImageBody({ node, media, onUploadImage, onChange }: NodeCardProps & { n
       {error && <p className="text-[10px] text-red-600">{error}</p>}
       {picking && (
         <div className="max-h-40 overflow-y-auto grid grid-cols-3 gap-1.5 rounded-xl border border-stone-200 dark:border-white/10 p-1.5" onWheel={stop}>
-          {images.length === 0 ? (
-            <p className="col-span-3 text-[10px] text-stone-400 text-center py-3">Aucune image dans votre galerie.</p>
+          {items.length === 0 ? (
+            <p className="col-span-3 text-[10px] text-stone-400 text-center py-3">Aucun média compatible dans votre galerie.</p>
           ) : (
-            images.map((m) => (
+            items.map((m) => (
               <button
                 key={m.id}
                 type="button"
@@ -284,7 +291,11 @@ function ImageBody({ node, media, onUploadImage, onChange }: NodeCardProps & { n
                 title={m.originalFilename}
                 className={`rounded-lg overflow-hidden border ${m.id === node.data.mediaId ? 'border-[#7456F1] ring-1 ring-[#7456F1]' : 'border-transparent'}`}
               >
-                <img src={mediaUrl(m.id)} alt={m.originalFilename} loading="lazy" className="w-full aspect-square object-cover" />
+                {isVideo ? (
+                  <span className="flex items-center gap-1 p-1 text-[10px]"><Film size={12} className="shrink-0" /><span className="truncate">{m.originalFilename}</span></span>
+                ) : (
+                  <img src={mediaUrl(m.id)} alt={m.originalFilename} loading="lazy" className="w-full aspect-square object-cover" />
+                )}
               </button>
             ))
           )}
@@ -329,7 +340,7 @@ function GenerateBody({
   graph,
   catalog,
   onChange,
-  onAddImageReference,
+  onAddMediaReference,
   onRun,
   onOpenSettings,
   blockedReason,
@@ -339,9 +350,16 @@ function GenerateBody({
   const model = catalog.find((m) => m.id === node.data.model)
   const running = node.data.status === 'running' || node.data.status === 'queued'
   const prompt = promptFor(graph, node.id)
-  const imageIds = imagesFor(graph, node.id)
-  const imageCount = imageIds.length
-  const imageConnections = graph.edges.filter((edge) => edge.target === node.id && edge.targetHandle === 'images').length
+  const mediaPorts = model ? inputPorts(node, catalog).filter((port) => port.type !== 'prompt') : []
+  const inputError = model && generationInputError(graph, node.id, model)
+  const referenceVariantId = model?.id === 'flux-3/klein-text-to-image'
+    ? 'flux-3/klein-edit-image'
+    : model?.id === 'minimax-h3/text-to-image'
+      ? 'minimax-h3/image-edit'
+      : model?.id.replace(/text-to-(image|video)$/, 'image-to-$1')
+  const referenceVariant = referenceVariantId !== model?.id
+    ? models.find((item) => item.id === referenceVariantId && item.available && item.imageInputs.max > 0)
+    : undefined
   const modelTip = (item: CatalogModel) => {
     const { min, max } = item.imageInputs
     const inputs = max === 0 ? 'Entrée texte seule.' : `Images en entrée : ${min === max ? max : `${min} à ${max}`}.`
@@ -355,13 +373,9 @@ function GenerateBody({
       ? 'Ce modèle n’est pas disponible pour le moment.'
       : model.promptRequired && !prompt?.trim()
         ? 'Branchez un nœud TEXT rempli sur l’entrée Prompt.'
-        : imageCount < model.imageInputs.min
-          ? `Branchez au moins ${model.imageInputs.min} image(s) sur l’entrée Image.`
-        : imageCount > model.imageInputs.max
-          ? `Ce modèle accepte au plus ${model.imageInputs.max} image(s) en entrée.`
-        : model.options.some((o) => o.required && !node.data.options[o.name]?.trim())
+        : inputError ?? (model.options.some((o) => o.required && !node.data.options[o.name]?.trim())
           ? 'Renseignez les options obligatoires.'
-          : null
+          : null)
 
   function setModel(id: string) {
     const next = catalog.find((m) => m.id === id)
@@ -410,37 +424,54 @@ function GenerateBody({
         )}
       </div>
 
-      {model && model.imageInputs.max > 0 && (
-        <div className="flex flex-col gap-1.5">
-          <div className="flex items-center justify-between gap-2 text-[11px] text-stone-500 dark:text-stone-400">
-            <span>Images de référence</span>
-            <span>{imageCount} / {model.imageInputs.max}</span>
-          </div>
-          {imageCount > 0 && (
-            <div className="grid grid-cols-6 gap-1">
-              {imageIds.map((id, index) => (
-                <img
-                  key={`${id}-${index}`}
-                  src={mediaUrl(id)}
-                  alt={`Référence ${index + 1}`}
-                  className="aspect-square w-full rounded-md object-cover"
-                />
-              ))}
-            </div>
-          )}
-          {onAddImageReference && imageConnections < model.imageInputs.max && (
-            <button
-              type="button"
-              onPointerDown={stop}
-              onClick={onAddImageReference}
-              disabled={running}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-stone-200 px-2 py-1.5 text-left text-[11px] font-medium hover:bg-stone-50 disabled:opacity-50 dark:border-white/10 dark:hover:bg-white/5"
-            >
-              <ImagePlus size={13} /> Ajouter une image de référence
-            </button>
-          )}
-        </div>
+      {referenceVariant && (
+        <button type="button" onPointerDown={stop} onClick={() => setModel(referenceVariant.id)} disabled={running}
+          className="self-start text-left text-[11px] font-medium text-violet-700 underline dark:text-violet-300 disabled:opacity-50">
+          Passer au mode avec image de référence
+        </button>
       )}
+      {mediaPorts.map((port) => {
+        const kind = port.type === 'video' ? 'video' : 'image'
+        const ids = mediaForInput(graph, node.id, port.id, kind)
+        const connections = graph.edges.filter((edge) => edge.target === node.id && edge.targetHandle === port.id).length
+        return (
+          <div key={port.id} className="flex flex-col gap-1.5">
+            <div className="flex items-center justify-between gap-2 text-[11px] text-stone-500 dark:text-stone-400">
+              <span>{port.label}</span>
+              <span>{ids.length} / {port.max}</span>
+            </div>
+            {kind === 'image' && ids.length > 0 && (
+              <div className="grid grid-cols-6 gap-1">
+                {ids.map((id, index) => (
+                  <img
+                    key={`${id}-${index}`}
+                    src={mediaUrl(id)}
+                    alt={`${port.label} ${index + 1}`}
+                    className="aspect-square w-full rounded-md object-cover"
+                  />
+                ))}
+              </div>
+            )}
+            {kind === 'video' && ids[0] && (
+              <video src={mediaUrl(ids[0])} muted playsInline preload="metadata" aria-label={port.label} className="w-24 rounded-md bg-stone-900" />
+            )}
+            {onAddMediaReference && connections < (port.max ?? 1) && (
+              <button
+                type="button"
+                onPointerDown={stop}
+                onClick={() => onAddMediaReference(port.id)}
+                disabled={running}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-stone-200 px-2 py-1.5 text-left text-[11px] font-medium hover:bg-stone-50 disabled:opacity-50 dark:border-white/10 dark:hover:bg-white/5"
+              >
+                {kind === 'video' ? <Film size={13} /> : <ImagePlus size={13} />}
+                {port.id === 'images' && !model?.frameInputs
+                  ? (model?.kind === 'upscale' ? 'Ajouter une image' : 'Ajouter une image de référence')
+                  : `Ajouter une ${port.label.toLowerCase()}`}
+              </button>
+            )}
+          </div>
+        )
+      })}
 
       {model && model.options.length > 0 && (
         <div className="grid grid-cols-2 gap-2">

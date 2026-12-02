@@ -38,7 +38,7 @@ import { AuthModal } from '../../components/AuthModal'
 import { useAuth } from '../../context/AuthContext'
 import { defaults, previewStyle, readWorkspacePreview } from '../../design-theme'
 import '../../styles/graphlabs-studio.css'
-import { defaultOptions, imagesFor, normalizeGraph, promptFor, starterGraph, uid, updateNode, type Graph, type GraphNode } from './graph'
+import { defaultOptions, generationInputError, imagesFor, mediaForInput, normalizeGraph, promptFor, starterGraph, uid, updateNode, type Graph, type GraphNode } from './graph'
 import { GraphCanvas } from './GraphCanvas'
 import { GraphLabsDemo } from './GraphLabsDemo'
 import { useTheme } from './useTheme'
@@ -497,6 +497,8 @@ function Studio({
       const g = graphRef.current
       const node = g?.nodes.find((n) => n.id === nodeId)
       if (!g || !node || node.type !== 'generate' || !projectId) return
+      const model = catalog.find((item) => item.id === node.data.model)
+      if (!model?.available || generationInputError(g, nodeId, model)) return
       const prompt = promptFor(g, nodeId) ?? ''
       patchNode(nodeId, (n) =>
         n.type === 'generate'
@@ -512,6 +514,7 @@ function Studio({
           options: Object.fromEntries(Object.entries(node.data.options).filter(([k]) => k !== 'imageUrl')),
           billing: activeSource ? { scope: activeSource.scope, scopeId: activeSource.scopeId } : undefined,
           inputMediaIds: imagesFor(g, nodeId),
+          referenceVideoMediaId: mediaForInput(g, nodeId, 'referenceVideo', 'video')[0],
         })
         refreshSources()
         patchNode(nodeId, (n) =>
@@ -527,19 +530,17 @@ function Studio({
         )
       }
     },
-    [projectId, patchNode, activeSource, refreshSources],
+    [projectId, patchNode, activeSource, refreshSources, catalog],
   )
 
   const runnable = (g: Graph) =>
     g.nodes.filter((n) => {
       if (n.type !== 'generate' || n.data.status === 'running' || n.data.status === 'queued') return false
       const model = catalog.find((m) => m.id === n.data.model)
-      const imageCount = imagesFor(g, n.id).length
       return Boolean(
         model?.available &&
           (!model.promptRequired || promptFor(g, n.id)?.trim()) &&
-          imageCount >= model.imageInputs.min &&
-          imageCount <= model.imageInputs.max,
+          !generationInputError(g, n.id, model),
       )
     })
 
@@ -886,7 +887,7 @@ function Studio({
                   onChange={changeGraph}
                   onRun={run}
                   media={allMedia}
-                  onUploadImage={async (file) => {
+                  onUploadMedia={async (file) => {
                     if (!projectId) return null
                     const created = await uploadMedia(projectId, file)
                     setAllMedia((list) => [created, ...list])

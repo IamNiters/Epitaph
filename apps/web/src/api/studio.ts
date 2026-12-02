@@ -96,6 +96,8 @@ export interface CatalogModel {
   marketSlug?: string
   /** Number of input images the model takes (0 / 0: none). */
   imageInputs: { min: number; max: number }
+  frameInputs?: number
+  requiresReferenceVideo?: boolean
 }
 
 export const fetchCatalog = () =>
@@ -173,6 +175,7 @@ export const startGeneration = (payload: {
   billing?: { scope: 'user' | 'organization' | 'class'; scopeId?: string }
   /** Ids of the caller's image media used as input (reference, frames, upscaling). */
   inputMediaIds?: string[]
+  referenceVideoMediaId?: string
 }) =>
   apiRequest<GenerationJob>('/generations', {
     method: 'POST',

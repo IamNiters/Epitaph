@@ -167,13 +167,15 @@ pub fn task_body(request: &GenerationRequest) -> Option<Value> {
             }
             json!({ "model": request.model, "input": input })
         }
-        "veo3-fast" | "veo3-quality" => json!({
+        "veo3-fast" | "veo3-quality" | "veo3-fast-reference" => json!({
             "model": "veo-3-1",
             "input": {
                 "prompt": request.prompt,
-                "model": if request.model == "veo3-fast" { "veo3_fast" } else { "veo3" },
+                "model": if request.model == "veo3-quality" { "veo3" } else { "veo3_fast" },
                 // One image: animated from it; two: first and last frames.
-                "generation_type": if request.image_urls.is_empty() {
+                "generation_type": if request.model == "veo3-fast-reference" {
+                    "REFERENCE_2_VIDEO"
+                } else if request.image_urls.is_empty() {
                     "TEXT_2_VIDEO"
                 } else {
                     "FIRST_AND_LAST_FRAMES_2_VIDEO"
@@ -183,6 +185,16 @@ pub fn task_body(request: &GenerationRequest) -> Option<Value> {
                 "resolution": opt("resolution"),
                 "duration": opt("duration").parse::<u32>().unwrap_or(8),
                 "enable_translation": true,
+            }
+        }),
+        "kling-2.6/motion-control" => json!({
+            "model": request.model,
+            "input": {
+                "prompt": request.prompt,
+                "input_urls": request.image_urls,
+                "video_urls": request.reference_video_url.iter().collect::<Vec<_>>(),
+                "character_orientation": opt("characterOrientation"),
+                "mode": opt("resolution"),
             }
         }),
         "kling-2.6/text-to-video" | "kling-2.6/image-to-video" => {
@@ -282,6 +294,7 @@ impl GenerationProvider for KieProvider {
             prompt: String::new(),
             options: Default::default(),
             image_urls: vec![],
+            reference_video_url: None,
         })
         .is_some()
     }
@@ -345,6 +358,7 @@ mod tests {
                 prompt: "p".into(),
                 options: crate::modules::catalog::resolve_options(model, None).unwrap(),
                 image_urls: vec![],
+                reference_video_url: None,
             };
             assert!(task_body(&req).is_some(), "{} has no KIE mapping", model.id);
         }
@@ -357,6 +371,7 @@ mod tests {
             prompt: "p".into(),
             options: Default::default(),
             image_urls: urls.iter().map(|u| u.to_string()).collect(),
+            reference_video_url: None,
         };
         let flux = task_body(&req("flux-kontext-pro", &["https://a/1.png"])).unwrap();
         assert_eq!(flux["input"]["input_image"], "https://a/1.png");
@@ -374,6 +389,21 @@ mod tests {
             "FIRST_AND_LAST_FRAMES_2_VIDEO"
         );
         assert_eq!(veo["input"]["image_urls"][0], "https://a/1.png");
+        let references = task_body(&req(
+            "veo3-fast-reference",
+            &["https://a/1.png", "https://a/2.png"],
+        ))
+        .unwrap();
+        assert_eq!(references["input"]["generation_type"], "REFERENCE_2_VIDEO");
+        assert_eq!(references["input"]["image_urls"][1], "https://a/2.png");
+        let mut motion = req("kling-2.6/motion-control", &["https://a/1.png"]);
+        motion.reference_video_url = Some("https://a/motion.mp4".into());
+        let motion = task_body(&motion).unwrap();
+        assert_eq!(motion["input"]["input_urls"], json!(["https://a/1.png"]));
+        assert_eq!(
+            motion["input"]["video_urls"],
+            json!(["https://a/motion.mp4"])
+        );
         let up = task_body(&req("image-upscale", &["https://a/1.png"])).unwrap();
         assert_eq!(up["input"]["image_url"], "https://a/1.png");
     }
@@ -389,6 +419,7 @@ mod tests {
                 prompt: "Un plan fixe".into(),
                 options,
                 image_urls: images.iter().map(|url| url.to_string()).collect(),
+                reference_video_url: None,
             })
             .unwrap()
         };
