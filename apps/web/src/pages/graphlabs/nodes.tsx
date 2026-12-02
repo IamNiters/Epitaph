@@ -35,6 +35,7 @@ interface NodeCardProps {
   onDragStart: (event: ReactPointerEvent) => void
   onPortDown: (event: ReactPointerEvent, grab: PortGrab) => void
   onChange: (node: GraphNode) => void
+  onAddImageReference?: () => void
   onRun: () => void
   onOpenSettings?: () => void
   /** Shown instead of the run button when generation is not possible (e.g. demo). */
@@ -328,6 +329,7 @@ function GenerateBody({
   graph,
   catalog,
   onChange,
+  onAddImageReference,
   onRun,
   onOpenSettings,
   blockedReason,
@@ -337,7 +339,9 @@ function GenerateBody({
   const model = catalog.find((m) => m.id === node.data.model)
   const running = node.data.status === 'running' || node.data.status === 'queued'
   const prompt = promptFor(graph, node.id)
-  const imageCount = imagesFor(graph, node.id).length
+  const imageIds = imagesFor(graph, node.id)
+  const imageCount = imageIds.length
+  const imageConnections = graph.edges.filter((edge) => edge.target === node.id && edge.targetHandle === 'images').length
   const modelTip = (item: CatalogModel) => {
     const { min, max } = item.imageInputs
     const inputs = max === 0 ? 'Entrée texte seule.' : `Images en entrée : ${min === max ? max : `${min} à ${max}`}.`
@@ -405,6 +409,38 @@ function GenerateBody({
           </button>
         )}
       </div>
+
+      {model && model.imageInputs.max > 0 && (
+        <div className="flex flex-col gap-1.5">
+          <div className="flex items-center justify-between gap-2 text-[11px] text-stone-500 dark:text-stone-400">
+            <span>Images de référence</span>
+            <span>{imageCount} / {model.imageInputs.max}</span>
+          </div>
+          {imageCount > 0 && (
+            <div className="grid grid-cols-6 gap-1">
+              {imageIds.map((id, index) => (
+                <img
+                  key={`${id}-${index}`}
+                  src={mediaUrl(id)}
+                  alt={`Référence ${index + 1}`}
+                  className="aspect-square w-full rounded-md object-cover"
+                />
+              ))}
+            </div>
+          )}
+          {onAddImageReference && imageConnections < model.imageInputs.max && (
+            <button
+              type="button"
+              onPointerDown={stop}
+              onClick={onAddImageReference}
+              disabled={running}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-stone-200 px-2 py-1.5 text-left text-[11px] font-medium hover:bg-stone-50 disabled:opacity-50 dark:border-white/10 dark:hover:bg-white/5"
+            >
+              <ImagePlus size={13} /> Ajouter une image de référence
+            </button>
+          )}
+        </div>
+      )}
 
       {model && model.options.length > 0 && (
         <div className="grid grid-cols-2 gap-2">
