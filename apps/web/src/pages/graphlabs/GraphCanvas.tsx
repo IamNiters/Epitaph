@@ -303,6 +303,34 @@ export function GraphCanvas({
     setMenuOpen(false)
   }
 
+  function addImageReference(targetId: string) {
+    const g = graphRef.current
+    const target = g.nodes.find((node) => node.id === targetId)
+    if (!target || !inputPorts(target, catalog).some((port) => port.id === 'images')) return
+    const max = maxImagesOf(g, catalog, targetId)
+    if (g.edges.filter((edge) => edge.target === targetId && edge.targetHandle === 'images').length >= max) return
+
+    const position = { x: target.position.x - NODE_WIDTH - 80, y: target.position.y }
+    while (g.nodes.some((node) =>
+      Math.abs(node.position.x - position.x) < NODE_WIDTH + 24 &&
+      Math.abs(node.position.y - position.y) < 280,
+    )) {
+      position.y += 280
+    }
+    const [node, nodeCounters] = makeNode(g, 'media', position)
+    const bounds = containerRef.current?.getBoundingClientRect()
+    const { x, y, zoom } = g.viewport
+    const left = position.x * zoom + x
+    const top = position.y * zoom + y
+    const viewport = bounds && (left < 0 || left + NODE_WIDTH * zoom > bounds.width || top < 0 || top + 240 * zoom > bounds.height)
+      ? { x: (bounds.width - NODE_WIDTH * zoom) / 2 - position.x * zoom, y: bounds.height / 4 - position.y * zoom, zoom }
+      : g.viewport
+    const next = { ...g, nodes: [...g.nodes, node], nodeCounters, viewport }
+    onChange(connect(next, { source: node.id, sourceHandle: 'image', target: targetId, targetHandle: 'images' }, max))
+    setSelectedNode(node.id)
+    setSelectedEdge(null)
+  }
+
   /** Creates the chosen node at the drop point and wires it to the dragged port. */
   function addConnected(key: AddableKey) {
     if (!connectMenu) return
@@ -435,10 +463,12 @@ export function GraphCanvas({
   function startWire(e: ReactPointerEvent, grab: PortGrab) {
     const node = nodeById.get(grab.nodeId)
     if (!node) return
-    // Dragging from a connected input detaches its wire and re-grabs it from the source.
-    if (grab.side === 'in') {
+    // On single-input ports, dragging can move the existing wire.
+    const collectsWires = node.type === 'output' ||
+      (grab.handle === 'images' && maxImagesOf(graph, catalog, node.id) > 1)
+    if (grab.side === 'in' && !collectsWires) {
       const existing = graph.edges.find((x) => x.target === grab.nodeId && x.targetHandle === grab.handle)
-      if (existing && node.type !== 'output') {
+      if (existing) {
         const source = nodeById.get(existing.source)
         if (source) {
           const idx = outputPorts(source).findIndex((p) => p.id === existing.sourceHandle)
@@ -580,9 +610,15 @@ export function GraphCanvas({
               }
             }}
             onPortDown={startWire}
-            onChange={(next) =>
-              onChange(pruneEdges({ ...graph, nodes: graph.nodes.map((n) => (n.id === next.id ? next : n)) }, catalog))
-            }
+            onChange={(next) => {
+              const current = graphRef.current
+              if (!current.nodes.some((n) => n.id === next.id)) return
+              const nodes = current.nodes.map((n) =>
+                n.id === next.id ? { ...next, position: n.position } : n,
+              )
+              onChange(pruneEdges({ ...current, nodes }, catalog))
+            }}
+            onAddImageReference={media && onUploadImage ? () => addImageReference(node.id) : undefined}
             onRun={() => onRun(node.id)}
             onOpenSettings={onOpenSettings}
             blockedReason={blockedReason}

@@ -104,7 +104,12 @@ pub fn task_body(request: &GenerationRequest) -> Option<Value> {
                 "output_format": opt("outputFormat"),
             }
         }),
-        "gpt-image-2-text-to-image" | "gpt-image-2-image-to-image" => {
+        "gpt-image-2-text-to-image"
+        | "gpt-image-2-image-to-image"
+        | "gpt-image-2-6/flare-text-to-image"
+        | "gpt-image-2-6/flare-image-to-image"
+        | "gpt-image-2-6/sunburst-text-to-image"
+        | "gpt-image-2-6/sunburst-image-to-image" => {
             let input = with_image(
                 json!({
                     "prompt": request.prompt,

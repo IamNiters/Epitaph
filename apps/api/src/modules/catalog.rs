@@ -222,6 +222,10 @@ pub const MODELS: &[ModelSpec] = &[
     image("nano-banana-2-1", "Nano Banana 2.1", "Création et retouche jusqu’en 4K, avec jusqu’à dix références.", 0, 10, NANO_OPTIONS),
     image("gpt-image-2-text-to-image", "GPT Image 2 · Création", "Image jusqu’en 4K avec texte lisible et fond transparent en option.", 0, 0, GPT_IMAGE_2_OPTIONS),
     image("gpt-image-2-image-to-image", "GPT Image 2 · Retouche", "Retouche guidée par un prompt et une à seize images.", 1, 16, GPT_IMAGE_2_OPTIONS),
+    image("gpt-image-2-6/flare-text-to-image", "GPT Image 2.6 Flare · Création", "Génère rapidement des images jusqu’en 4K à partir d’un prompt.", 0, 0, GPT_IMAGE_2_OPTIONS),
+    image("gpt-image-2-6/flare-image-to-image", "GPT Image 2.6 Flare · Retouche", "Retouche rapidement une à seize images de référence.", 1, 16, GPT_IMAGE_2_OPTIONS),
+    image("gpt-image-2-6/sunburst-text-to-image", "GPT Image 2.6 Sunburst · Création", "Génère des images détaillées jusqu’en 4K à partir d’un prompt.", 0, 0, GPT_IMAGE_2_OPTIONS),
+    image("gpt-image-2-6/sunburst-image-to-image", "GPT Image 2.6 Sunburst · Retouche", "Retouche une à seize images en privilégiant la cohérence avec les références.", 1, 16, GPT_IMAGE_2_OPTIONS),
     image("seedream/5-5-text-to-image", "Seedream 5.5 · Création", "Crée des illustrations et des visuels jusqu’en 3K.", 0, 0, &[
         choice("aspectRatio", SEEDREAM_RATIOS, "1:1"), SEEDREAM_55_RESOLUTION,
         FORMAT_PNG_JPEG, SEEDREAM_55_BACKGROUND,
@@ -331,6 +335,18 @@ pub fn estimated_credits(
             "2K" => 10.0,
             _ => 6.0,
         },
+        "gpt-image-2-6/flare-text-to-image"
+        | "gpt-image-2-6/flare-image-to-image"
+        | "gpt-image-2-6/sunburst-text-to-image"
+        | "gpt-image-2-6/sunburst-image-to-image" => {
+            // KIE's medium-quality square output estimates, plus estimated inputs.
+            let output = match opt("resolution") {
+                "4K" => 26.43,
+                "2K" => 15.90,
+                _ => 7.82,
+            };
+            output + 0.1 + 2.2 * image_count as f64
+        }
         "seedream/5-5-text-to-image" | "seedream/5-5-image-to-image" => {
             let base = match opt("resolution") {
                 "3K" => 14.2,
@@ -385,6 +401,10 @@ pub fn market_slug(id: &str) -> &'static str {
         "nano-banana-2" => "nano-banana-2",
         "nano-banana-2-1" => "nano-banana-2-1",
         "gpt-image-2-text-to-image" | "gpt-image-2-image-to-image" => "gpt-image-2",
+        "gpt-image-2-6/flare-text-to-image"
+        | "gpt-image-2-6/flare-image-to-image"
+        | "gpt-image-2-6/sunburst-text-to-image"
+        | "gpt-image-2-6/sunburst-image-to-image" => "gpt-image-2-6",
         "seedream/5-5-text-to-image" | "seedream/5-5-image-to-image" => "seedream-5-5",
         "seedream/5-flash-text-to-image" | "seedream/5-flash-image-to-image" => {
             "seedream-5-0-flash"
