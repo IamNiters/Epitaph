@@ -55,11 +55,14 @@ export interface GenerateData {
 
 export type OutputData = { width?: number; versions?: OutputRef[] }
 
+/** `width`: set when the user resized the node (default `NODE_WIDTH`). */
+type NodeBase = { id: string; label: string; position: Point; width?: number }
+
 export type GraphNode =
-  | { id: string; type: 'prompt'; label: string; position: Point; data: PromptData }
-  | { id: string; type: 'image' | 'video'; label: string; position: Point; data: MediaData }
-  | { id: string; type: 'generate'; label: string; position: Point; data: GenerateData }
-  | { id: string; type: 'output'; label: string; position: Point; data: OutputData }
+  | (NodeBase & { type: 'prompt'; data: PromptData })
+  | (NodeBase & { type: 'image' | 'video'; data: MediaData })
+  | (NodeBase & { type: 'generate'; data: GenerateData })
+  | (NodeBase & { type: 'output'; data: OutputData })
 
 export interface GraphEdge {
   id: string
@@ -94,10 +97,15 @@ export interface Port {
 // --- Layout constants (ports sit at fixed offsets so wires need no DOM measuring)
 
 export const NODE_WIDTH = 288
-export const MAX_OUTPUT_WIDTH = 960
-export const nodeWidth = (node: GraphNode) => node.type === 'output' && Number.isFinite(node.data.width)
-  ? Math.max(NODE_WIDTH, Math.min(MAX_OUTPUT_WIDTH, node.data.width!))
-  : NODE_WIDTH
+export const MAX_NODE_WIDTH = 960
+export const clampNodeWidth = (width: number) => Math.round(Math.max(NODE_WIDTH, Math.min(MAX_NODE_WIDTH, width)))
+export const nodeWidth = (node: GraphNode) => {
+  // Older Sorties nodes stored their width in `data`.
+  const width = node.width ?? (node.type === 'output' ? node.data.width : undefined)
+  return typeof width === 'number' && Number.isFinite(width) ? clampNodeWidth(width) : NODE_WIDTH
+}
+/** Resized wider than the default: show images whole instead of cropped. */
+export const isWide = (node: GraphNode) => nodeWidth(node) > NODE_WIDTH
 export const PORT_TOP = 58
 export const PORT_GAP = 30
 
