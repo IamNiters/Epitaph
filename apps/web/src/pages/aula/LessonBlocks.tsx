@@ -1,21 +1,35 @@
 import { useState } from 'react'
-import { ArrowDown, ArrowUp, Code2, Heading2, ListChecks, Plus, Trash2, Type } from 'lucide-react'
+import type { JSONContent } from '@tiptap/react'
+import { ArrowDown, ArrowUp, BookMarked, Code2, Heading2, ListChecks, Monitor, Plus, Terminal, Trash2, Type } from 'lucide-react'
+import { LessonResource, resourceUrl, type ResourceType } from './LessonResource'
+import { LessonRichTextEditor, LessonRichTextView, plainTextDocument, readRichText } from './LessonRichText'
 import { Button, Field } from './ui'
 
 type BlockData =
   | { type: 'text'; text: string }
+  | { type: 'richText'; content: JSONContent }
   | { type: 'heading'; text: string }
   | { type: 'code'; text: string; language: string }
   | { type: 'quiz'; question: string; options: string[]; answer: number }
+  | { type: ResourceType; title: string; url: string }
 export type LessonBlock = BlockData & { id: string }
 
 const format = 'AULA_BLOCKS_V1\n'
-const blockTypes = [
-  ['text', 'Texte', Type], ['heading', 'Titre', Heading2], ['code', 'Code', Code2], ['quiz', 'Question à choix', ListChecks],
-] as const
+const blockTypes = {
+  richText: { label: 'Texte', icon: Type },
+  heading: { label: 'Titre', icon: Heading2 },
+  code: { label: 'Extrait de code', icon: Code2 },
+  quiz: { label: 'Question à choix', icon: ListChecks },
+  bookmark: { label: 'Favori web', icon: BookMarked },
+  embed: { label: 'Éditeur ou contenu intégré', icon: Monitor },
+  terminal: { label: 'Terminal intégré', icon: Terminal },
+}
+type NewBlockType = keyof typeof blockTypes
 
-export function newLessonBlock(type: BlockData['type']): LessonBlock {
-  const id = crypto.randomUUID()
+export function newLessonBlock(type: NewBlockType): LessonBlock {
+  const id = globalThis.crypto.randomUUID?.() ?? `bloc-${Date.now()}-${Math.random().toString(36).slice(2)}`
+  if (type === 'richText') return { id, type, content: plainTextDocument('') }
+  if (type === 'bookmark' || type === 'embed' || type === 'terminal') return { id, type, title: '', url: '' }
   if (type === 'quiz') return { id, type, question: '', options: ['', ''], answer: 0 }
   if (type === 'code') return { id, type, text: '', language: '' }
   return { id, type, text: '' }
@@ -28,6 +42,10 @@ function isBlock(value: unknown): value is LessonBlock {
   switch (block.type) {
     case 'text':
     case 'heading': return typeof block.text === 'string'
+    case 'richText': return Boolean(readRichText(block.content))
+    case 'bookmark':
+    case 'embed':
+    case 'terminal': return typeof block.title === 'string' && typeof block.url === 'string'
     case 'code': return typeof block.text === 'string' && typeof block.language === 'string'
     case 'quiz': return typeof block.question === 'string' && Array.isArray(block.options)
       && block.options.length >= 2 && block.options.every(option => typeof option === 'string')
@@ -54,15 +72,22 @@ export function readLessonBlocks(content: string): LessonBlock[] {
 }
 
 export function saveLessonBlocks(blocks: LessonBlock[]) {
-  if (!blocks.length || blocks.some(block => block.type === 'quiz'
-    ? !block.question.trim() || block.options.some(option => !option.trim())
-    : !block.text.trim())) throw new Error('Renseignez chaque bloc ou retirez les blocs vides.')
-  const content = format + JSON.stringify(blocks)
+  const filled = blocks.filter(block => block.type !== 'richText' || readRichText(block.content)?.textContent.trim())
+  if (!filled.length) throw new Error('Ajoutez du contenu à la leçon.')
+  for (const block of filled) {
+    if ('url' in block && !resourceUrl(block.url)) throw new Error('Saisissez une adresse HTTPS valide pour chaque favori ou intégration.')
+    if (block.type === 'quiz' && (!block.question.trim() || block.options.some(option => !option.trim()))) {
+      throw new Error('Renseignez la question et toutes ses options.')
+    }
+    if ('text' in block && !block.text.trim()) throw new Error('Renseignez ou retirez les blocs vides.')
+  }
+  const content = format + JSON.stringify(filled)
   if (Array.from(content).length > 30000) throw new Error('La leçon dépasse la taille maximale. Réduisez son contenu.')
   return content
 }
 
 export function LessonBlockEditor({ blocks, onChange }: { blocks: LessonBlock[]; onChange: (blocks: LessonBlock[]) => void }) {
+  const [adding, setAdding] = useState(false)
   const replace = (block: LessonBlock) => onChange(blocks.map(item => item.id === block.id ? block : item))
   const move = (index: number, offset: number) => {
     const result = [...blocks]
@@ -71,10 +96,10 @@ export function LessonBlockEditor({ blocks, onChange }: { blocks: LessonBlock[];
     onChange(result)
   }
   return <section className="grid gap-3">
-    <h3 className="text-sm font-semibold">Contenu de la leçon</h3>
+    <h2 className="aula-rail-heading">Contenu de la leçon</h2>
     {blocks.map((block, index) => {
-      const [, label, Icon] = blockTypes.find(([type]) => type === block.type)!
-      return <div key={block.id} className="aula-block-editor">
+      const { label, icon: Icon } = blockTypes[block.type === 'text' ? 'richText' : block.type]
+      return <div key={block.id} id={`section-${block.id}`} className="aula-block-editor">
         <div className="flex items-center justify-between gap-2">
           <strong className="inline-flex items-center gap-2 text-sm"><Icon size={16} /> {label}</strong>
           <div className="flex">
@@ -83,7 +108,18 @@ export function LessonBlockEditor({ blocks, onChange }: { blocks: LessonBlock[];
             <Button variant="ghost" title={`Retirer le bloc ${index + 1}`} onClick={() => onChange(blocks.filter(item => item.id !== block.id))}><Trash2 size={15} /></Button>
           </div>
         </div>
-        {block.type === 'quiz' ? <>
+        {block.type === 'text' || block.type === 'richText' ? <LessonRichTextEditor
+          content={block.type === 'text' ? plainTextDocument(block.text) : block.content}
+          onChange={content => replace({ id: block.id, type: 'richText', content })} /> :
+        'url' in block ? <>
+          <Field label="Titre de la carte (facultatif)" value={block.title} maxLength={120} onChange={title => replace({ ...block, title })} />
+          <Field label={block.type === 'bookmark' ? 'Lien HTTPS' : 'Adresse HTTPS à intégrer'} value={block.url} type="url" required
+            placeholder={block.type === 'bookmark' ? 'https://drive.google.com/…' : block.type === 'terminal' ? 'https://…/terminal' : 'https://stackblitz.com/edit/…'}
+            onChange={url => replace({ ...block, url })} />
+          {block.type !== 'bookmark' && <p className="text-xs text-stone-600 dark:text-stone-300">
+            Utilisez un lien dont le fournisseur autorise l’intégration. Les élèves peuvent aussi ouvrir la ressource dans un onglet.
+          </p>}
+        </> : block.type === 'quiz' ? <>
           <Field label="Question" value={block.question} onChange={question => replace({ ...block, question })} required />
           <fieldset className="grid gap-2">
             <legend className="mb-1 text-sm font-medium">Options et bonne réponse</legend>
@@ -105,14 +141,25 @@ export function LessonBlockEditor({ blocks, onChange }: { blocks: LessonBlock[];
         </>}
       </div>
     })}
-    <div className="flex flex-wrap gap-2" role="group" aria-label="Ajouter un bloc">
-      {blockTypes.map(([type, label, Icon]) => <Button key={type} onClick={() => onChange([...blocks, newLessonBlock(type)])}><Icon size={15} /> {label}</Button>)}
+    <div>
+      <button type="button" className="aula-add-block" aria-expanded={adding} onClick={() => setAdding(open => !open)}><Plus size={17} /> Ajouter un bloc</button>
+      {adding && <div className="aula-block-picker" role="group" aria-label="Types de blocs">
+        {(Object.keys(blockTypes) as NewBlockType[]).map(type => {
+          const { label, icon: Icon } = blockTypes[type]
+          return <Button key={type} variant="ghost" className="justify-start" onClick={() => {
+            onChange([...blocks, newLessonBlock(type)])
+            setAdding(false)
+          }}><Icon size={16} /> {label}</Button>
+        })}
+      </div>}
     </div>
   </section>
 }
 
 export function LessonBlockView({ block }: { block: LessonBlock }) {
   const id = `section-${block.id}`
+  if ('url' in block) return <LessonResource type={block.type} title={block.title} url={block.url} />
+  if (block.type === 'richText') return <LessonRichTextView content={block.content} />
   if (block.type === 'heading') return <h2 id={id} className="aula-lesson-section text-xl font-semibold">{block.text}</h2>
   if (block.type === 'code') return <figure className="aula-code-block">
     <figcaption>{block.language.trim() || 'Code'}</figcaption>

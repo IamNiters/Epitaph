@@ -1,6 +1,6 @@
-import { useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
-import { ArrowLeft, ArrowRight, BookOpen, Check, ChevronDown, Circle, Clock3, Pencil, Plus, Target } from 'lucide-react'
+import { useEffect, useState, type MouseEvent } from 'react'
+import { Link, useMatch, useNavigate, useParams } from 'react-router-dom'
+import { ArrowLeft, ArrowRight, BookOpen, Check, ChevronDown, Circle, Clock3, Eye, Pencil, Plus, Save, Target } from 'lucide-react'
 import { completeLesson, createLesson, getCourse, updateCourse, updateLesson, type Lesson, type LessonContent } from '../../api/courses'
 import { getClass } from '../../api/education'
 import { courseUrl } from './ClassCourses'
@@ -9,9 +9,16 @@ import { Badge, Button, Empty, ErrorNote, Field, Loading, Modal, useAction, useL
 
 const blankLesson: LessonContent = { title: '', summary: '', objectives: '', content: '', minutes: 15 }
 const linkStyle = 'inline-flex items-center gap-2 rounded-xl border border-stone-200 px-3 py-2 text-sm font-medium hover:bg-stone-900/5 dark:border-white/15 dark:hover:bg-white/10'
+type LessonDraft = { id?: string; fields: LessonContent; blocks: LessonBlock[]; blocksChanged?: boolean }
+
+function draftFromLesson(lesson: Lesson): LessonDraft {
+  const { id, title, summary, objectives, content, minutes } = lesson
+  return { id, fields: { title, summary, objectives, content, minutes }, blocks: readLessonBlocks(content) }
+}
 
 export function CoursePage() {
-  const { id = '', courseId = '', lessonId } = useParams()
+  const { id = '', courseId = '' } = useParams()
+  const lessonId = useMatch('/apps/aula/espace/classes/:id/cours/:courseId/lecons/:lessonId')?.params.lessonId
   return <CourseWorkspace key={`${id}/${courseId}`} classId={id} courseId={courseId} lessonId={lessonId} />
 }
 
@@ -24,44 +31,114 @@ function CourseWorkspace({ classId, courseId, lessonId }: { classId: string; cou
   const teaching = classroom.data?.myRole === 'teacher'
   const [pinnedLesson, setPinnedLesson] = useState<string>()
   const [courseEdit, setCourseEdit] = useState<{ title: string; description: string } | null>(null)
-  const [lessonEdit, setLessonEdit] = useState<{ id?: string; fields: LessonContent; blocks: LessonBlock[]; blocksChanged?: boolean } | null>(null)
+  const [lessonEdit, setLessonEdit] = useState<LessonDraft | null>(null)
+  const [editorVersion, setEditorVersion] = useState(0)
+  const [showPreview, setShowPreview] = useState(false)
+  const [previewCompleted, setPreviewCompleted] = useState<Set<string>>(() => new Set())
   const saveCourse = useAction()
   const saveLesson = useAction()
   const publish = useAction()
   const complete = useAction()
 
+  const hasDraft = Boolean(lessonEdit)
+  useEffect(() => {
+    if (!hasDraft) return
+    const warn = (event: BeforeUnloadEvent) => { event.preventDefault() }
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [hasDraft])
+
   if ((!detail.data && detail.loading) || (!classroom.data && classroom.loading)) return <Loading />
   if (!detail.data || !classroom.data) return <ErrorNote message={detail.error ?? classroom.error ?? 'Cours introuvable.'} />
   const { course, lessons } = detail.data
-  const currentId = lessonId ?? pinnedLesson ?? lessons.find(lesson => !lesson.completed)?.id ?? lessons[0]?.id
-  const index = lessons.findIndex(lesson => lesson.id === currentId)
-  const lesson = lessons[index]
-  const blocks = lesson ? readLessonBlocks(lesson.content) : []
-  const headings = blocks.filter(block => block.type === 'heading')
-  const previous = lessons[index - 1]
-  const next = index >= 0 ? lessons[index + 1] : undefined
-  const completed = lessons.filter(item => item.completed).length
-  const percent = lessons.length ? Math.round(completed / lessons.length * 100) : 0
+  const preview = teaching && showPreview
+  const builder = teaching && !preview
+  const savedId = lessonId ?? pinnedLesson ?? lessons.find(lesson => !lesson.completed)?.id ?? lessons[0]?.id
+  const savedLesson = lessons.find(item => item.id === savedId)
+  const draft = teaching ? lessonEdit ?? (savedLesson && draftFromLesson(savedLesson)) : undefined
+  const draftId = lessonEdit ? lessonEdit.id ?? 'nouvelle-lecon' : undefined
+  const currentId = draftId ?? savedId
+  const program = lessons.map(item => ({
+    ...item,
+    title: draftId === item.id ? lessonEdit?.fields.title.trim() || 'Leçon sans titre' : item.title,
+    completed: preview ? previewCompleted.has(item.id) : item.completed,
+  }))
+  if (lessonEdit && !lessonEdit.id) program.push({
+    ...lessonEdit.fields, id: 'nouvelle-lecon', title: lessonEdit.fields.title.trim() || 'Nouvelle leçon',
+    completed: previewCompleted.has('nouvelle-lecon'),
+  })
+  const index = program.findIndex(item => item.id === currentId)
+  const selected = program[index]
+  const lesson = selected && draft ? { ...selected, ...draft.fields, title: selected.title } : selected
+  const blocks = draft?.blocks ?? (lesson ? readLessonBlocks(lesson.content) : [])
+  const headings = blocks.filter(block => block.type === 'heading').filter(block => block.text.trim())
+  const previous = program[index - 1]
+  const next = index >= 0 ? program[index + 1] : undefined
+  const completed = program.filter(item => item.completed).length
+  const percent = program.length ? Math.round(completed / program.length * 100) : 0
+
+  function discardLessonEdit() {
+    if (saveLesson.pending) return false
+    if (lessonEdit && !window.confirm('Abandonner les modifications de cette leçon ?')) return false
+    if (lessonEdit) setEditorVersion(version => version + 1)
+    if (lessonEdit && !lessonEdit.id) setPreviewCompleted(previous => {
+      const updated = new Set(previous)
+      updated.delete('nouvelle-lecon')
+      return updated
+    })
+    setLessonEdit(null)
+    saveLesson.setError(null)
+    return true
+  }
+
+  function addLesson() {
+    if (!discardLessonEdit()) return
+    setLessonEdit({ fields: blankLesson, blocks: [newLessonBlock('richText')] })
+  }
+
+  function followLesson(event: MouseEvent<HTMLAnchorElement>, id?: string) {
+    if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || id === currentId) return
+    if (!discardLessonEdit()) event.preventDefault()
+  }
 
   function changeLessonFields(patch: Partial<LessonContent>) {
-    setLessonEdit(previousEdit => previousEdit && { ...previousEdit, fields: { ...previousEdit.fields, ...patch } })
+    if (draft) setLessonEdit({ ...draft, fields: { ...draft.fields, ...patch } })
   }
 
   async function submitLesson() {
     if (!lessonEdit) return
     await saveLesson.run(async () => {
       const { id, blocks, blocksChanged } = lessonEdit
-      const fields = { ...lessonEdit.fields, content: !id || blocksChanged ? saveLessonBlocks(blocks) : lessonEdit.fields.content }
+      const { title, summary, objectives, content, minutes } = lessonEdit.fields
+      const fields = {
+        title: title.trim(), summary: summary.trim(), objectives: objectives.trim(), minutes,
+        content: !id || blocksChanged ? saveLessonBlocks(blocks) : content,
+      }
       const savedId = id ?? (await createLesson(classId, courseId, fields)).id
       if (id) await updateLesson(classId, courseId, id, fields)
+      detail.setData(previous => {
+        if (!previous) return previous
+        const saved = { ...fields, id: savedId, completed: savedLesson?.id === savedId && savedLesson.completed }
+        return { ...previous, lessons: id ? previous.lessons.map(item => item.id === id ? saved : item) : [...previous.lessons, saved] }
+      })
+      setEditorVersion(version => version + 1)
       setLessonEdit(null)
-      await detail.reload()
+      if (!id) setPreviewCompleted(completed => {
+        const updated = new Set(completed)
+        if (updated.delete('nouvelle-lecon')) updated.add(savedId)
+        return updated
+      })
       navigate(lessonUrl(savedId), { preventScrollReset: true })
     })
   }
 
   const outline = <nav aria-label="Programme du cours" className="grid gap-1">
-    {lessons.map((item, i) => <Link key={item.id} to={lessonUrl(item.id)} aria-current={item.id === currentId ? 'page' : undefined}
+    {program.map((item, i) => item.id === 'nouvelle-lecon' ? <div key={item.id} aria-current="page" className="aula-lesson-link">
+      <Circle size={13} className="shrink-0" aria-hidden /><span>{i + 1}. {item.title}</span>
+    </div> : <Link key={item.id} to={lessonUrl(item.id)} aria-current={item.id === currentId ? 'page' : undefined} onClick={event => {
+      if (item.id === currentId && lessonEdit) event.preventDefault()
+      else followLesson(event, item.id)
+    }}
       className="aula-lesson-link">
       {item.completed ? <Check size={16} className="shrink-0 text-emerald-700 dark:text-emerald-400" aria-label="Terminée" /> : <Circle size={13} className="shrink-0" aria-hidden />}
       <span className="min-w-0 break-words">{i + 1}. {item.title}</span>
@@ -71,58 +148,98 @@ function CourseWorkspace({ classId, courseId, lessonId }: { classId: string; cou
   return <div className="aula-reader">
     <header className="aula-course-toolbar flex flex-wrap items-center justify-between gap-3">
       <div className="min-w-0">
-        <Link to={`/apps/aula/espace/classes/${classId}`} className="inline-flex items-center gap-2 text-xs text-stone-600 hover:underline dark:text-stone-300"><ArrowLeft size={15} /> Retour aux cours</Link>
+        <Link to={`/apps/aula/espace/classes/${classId}`} onClick={event => followLesson(event)} className="inline-flex items-center gap-2 text-xs text-stone-600 hover:underline dark:text-stone-300"><ArrowLeft size={15} /> Retour aux cours</Link>
         <p className="break-words text-base font-semibold tracking-tight">{course.title}</p>
       </div>
       {teaching && <div className="flex flex-wrap items-center gap-2">
         <Badge tone={course.published ? 'accent' : 'neutral'}>{course.published ? 'Publié' : 'Brouillon'}</Badge>
-        <Button onClick={() => setCourseEdit({ title: course.title, description: course.description })}><Pencil size={14} /> Modifier le cours</Button>
-        <Button onClick={() => setLessonEdit({ fields: blankLesson, blocks: [newLessonBlock('text')] })}><Plus size={15} /> Ajouter une leçon</Button>
-        <Button variant="primary" disabled={!course.published && !lessons.length} pending={publish.pending} onClick={() => void publish.run(async () => {
+        <div className="aula-course-modes" role="group" aria-label="Mode du cours">
+          <button type="button" aria-pressed={builder} onClick={() => setShowPreview(false)}><Pencil size={15} /> Éditeur</button>
+          <button type="button" aria-pressed={preview} onClick={() => setShowPreview(true)}><Eye size={16} /> Aperçu étudiant</button>
+        </div>
+        {builder && <><Button onClick={() => setCourseEdit({ title: course.title, description: course.description })}>Paramètres du cours</Button>
+        <Button disabled={Boolean(lessonEdit) || (!course.published && !lessons.length)} pending={publish.pending} onClick={() => void publish.run(async () => {
           await updateCourse(classId, courseId, { published: !course.published })
           await detail.reload()
-        })}>{course.published ? 'Repasser en brouillon' : 'Publier le cours'}</Button>
+        })}>{course.published ? 'Repasser en brouillon' : 'Publier le cours'}</Button></>}
       </div>}
     </header>
     {(publish.error ?? detail.error) && <div className="px-4 pt-3"><ErrorNote message={publish.error ?? detail.error} /></div>}
-    {!lessons.length ? <div className="aula-main"><h1 className="mb-4 text-2xl font-semibold">{course.title}</h1><Empty>Ajoutez une leçon pour préparer ce cours avant de le publier.</Empty></div> :
-      <div className="aula-course-grid">
+    <div className="aula-course-grid">
         <aside className="aula-course-side aula-course-outline"><div className="aula-course-side-inner">
           <h2 className="aula-rail-heading flex items-center gap-2"><BookOpen size={15} /> Programme du cours</h2>
           <p className="my-3 break-words text-sm font-semibold">{course.title}</p>
           {course.description && <p className="mb-3 whitespace-pre-wrap break-words text-xs text-stone-600 dark:text-stone-300">{course.description}</p>}
           {outline}
-          {!teaching && <p className="mt-4 border-t border-stone-200 pt-3 text-xs text-stone-600 dark:border-white/10 dark:text-stone-400">{completed} / {lessons.length} leçons terminées</p>}
+          {builder && <Button className="mt-3" onClick={addLesson}><Plus size={15} /> Nouvelle leçon</Button>}
+          {!builder && <p className="mt-4 border-t border-stone-200 pt-3 text-xs text-stone-600 dark:border-white/10 dark:text-stone-400">{completed} / {program.length} leçons terminées</p>}
         </div></aside>
         <details key={`programme-${currentId}`} className="aula-course-mobile aula-highlight">
-          <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-sm font-semibold"><span>Programme · {lessons.length} leçons</span><ChevronDown size={16} /></summary>
+          <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-sm font-semibold"><span>Programme · {program.length} leçons</span><ChevronDown size={16} /></summary>
           <div className="mt-3">
             {course.description && <p className="mb-2 whitespace-pre-wrap break-words text-xs text-stone-600 dark:text-stone-300">{course.description}</p>}
             {outline}
+            {builder && <Button className="mt-3" onClick={addLesson}><Plus size={15} /> Nouvelle leçon</Button>}
           </div>
         </details>
-        {lesson ? <LessonReader key={`lecture-${lesson.id}`} lesson={lesson} blocks={blocks} index={index} count={lessons.length} teaching={teaching}
+        {builder && draft ? <form key={currentId} className="aula-lesson-body aula-builder" onSubmit={event => {
+          event.preventDefault()
+          if (!saveLesson.pending) void submitLesson()
+        }}>
+          <header className="aula-builder-toolbar">
+            <span className="aula-label"><BookOpen size={15} /> Leçon {index + 1} sur {program.length}</span>
+            <div className="flex flex-wrap items-center gap-2">
+              {lessonEdit && <Button disabled={saveLesson.pending} variant="ghost" onClick={discardLessonEdit}>Annuler</Button>}
+              <Button type="submit" variant="primary" disabled={!lessonEdit} pending={saveLesson.pending}><Save size={16} /> Enregistrer la leçon</Button>
+            </div>
+          </header>
+          <ErrorNote message={saveLesson.error} />
+          <fieldset className="grid min-w-0 gap-4" disabled={saveLesson.pending} inert={saveLesson.pending}>
+            <input aria-label="Titre de la leçon" placeholder="Titre de la leçon" className="aula-lesson-title aula-builder-title"
+              value={draft.fields.title} maxLength={120} required onChange={event => changeLessonFields({ title: event.target.value })} />
+            <Field label="Introduction (facultatif)" value={draft.fields.summary} onChange={summary => changeLessonFields({ summary })} maxLength={2000} multiline />
+            <details className="aula-lesson-settings" onInvalid={event => { event.currentTarget.open = true }}>
+              <summary>Objectifs et durée</summary>
+              <div className="mt-3 grid gap-3">
+                <Field label="Objectifs pédagogiques (un par ligne)" value={draft.fields.objectives} onChange={objectives => changeLessonFields({ objectives })} maxLength={2000} multiline />
+                <label className="grid gap-1 text-sm font-medium">Durée estimée en minutes
+                  <input type="number" min={1} max={480} required className="w-28 rounded-xl border border-stone-300 bg-transparent p-2 dark:border-white/15"
+                    value={draft.fields.minutes || ''} onChange={event => changeLessonFields({ minutes: Number(event.target.value) })} />
+                </label>
+              </div>
+            </details>
+            <LessonBlockEditor key={editorVersion} blocks={blocks} onChange={blocks => setLessonEdit({ ...draft, blocks, blocksChanged: true })} />
+          </fieldset>
+          {course.published && <p className="text-xs text-stone-600 dark:text-stone-300">Les changements enregistrés sont visibles immédiatement par les élèves.</p>}
+        </form> : lesson ? <LessonReader key={`lecture-${lesson.id}`} lesson={lesson} blocks={blocks} index={index} count={program.length}
           previousUrl={previous ? lessonUrl(previous.id) : undefined} nextUrl={next ? lessonUrl(next.id) : undefined}
+          onPrevious={event => followLesson(event, previous?.id)} onNext={event => followLesson(event, next?.id)}
           pending={complete.pending} completionError={complete.error}
-          onEdit={() => setLessonEdit({ id: lesson.id, blocks, fields: {
-            title: lesson.title, summary: lesson.summary, objectives: lesson.objectives, content: lesson.content, minutes: lesson.minutes,
-          } })}
-          onComplete={() => void complete.run(async () => {
-            await completeLesson(classId, courseId, lesson.id)
-            if (!lessonId) setPinnedLesson(lesson.id)
-            await detail.reload()
-          })} /> :
-          <div className="aula-main"><Empty>Cette leçon est introuvable. Sélectionnez une leçon dans le programme.</Empty></div>}
+          onComplete={() => {
+            if (preview) {
+              setPreviewCompleted(previous => new Set(previous).add(lesson.id))
+              return
+            }
+            void complete.run(async () => {
+              await completeLesson(classId, courseId, lesson.id)
+              if (!lessonId) setPinnedLesson(lesson.id)
+              await detail.reload()
+            })
+          }} /> :
+          <div className="aula-lesson-body"><Empty>
+            {program.length ? 'Sélectionnez une leçon dans le programme.' : builder ? 'Ajoutez une leçon pour commencer à construire le cours.' : 'Ce cours ne contient encore aucune leçon.'}
+            {builder && !program.length && <div className="mt-3"><Button variant="primary" onClick={addLesson}><Plus size={16} /> Nouvelle leçon</Button></div>}
+          </Empty></div>}
         <aside className="aula-course-side aula-course-progress"><div className="aula-course-side-inner">
-          <h2 className="aula-rail-heading">{teaching ? 'Repères du cours' : 'Votre progression'}</h2>
-          {!teaching && <>
-            <div className="flex items-center justify-between gap-2 text-xs text-stone-600 dark:text-stone-300"><span>{completed} sur {lessons.length} leçons</span><strong>{percent} %</strong></div>
+          <h2 className="aula-rail-heading">{builder ? 'Repères du cours' : 'Votre progression'}</h2>
+          {!builder && <>
+            <div className="flex items-center justify-between gap-2 text-xs text-stone-600 dark:text-stone-300"><span>{completed} sur {program.length} leçons</span><strong>{percent} %</strong></div>
             <progress aria-label="Progression du cours" max={100} value={percent} className="aula-course-gauge mt-2" />
           </>}
-          <div className="aula-context mt-4">
+          {lesson && <div className="aula-context mt-4">
             <Clock3 size={17} />
-            <div><small>Lecture estimée</small>{lesson?.minutes ?? 0} min pour cette leçon</div>
-          </div>
+            <div><small>Lecture estimée</small>{lesson.minutes} min pour cette leçon</div>
+          </div>}
           {headings.length > 0 && <nav aria-label="Dans cette leçon" className="mt-4 border-t border-stone-200 pt-4 dark:border-white/10">
             <h3 className="mb-2 text-xs font-semibold">Dans cette leçon</h3>
             <ul className="grid gap-2">{headings.map(block =>
@@ -130,7 +247,7 @@ function CourseWorkspace({ classId, courseId, lessonId }: { classId: string; cou
             )}</ul>
           </nav>}
         </div></aside>
-      </div>}
+      </div>
 
     {courseEdit && <Modal open title="Modifier le cours" onClose={() => setCourseEdit(null)} submitLabel="Enregistrer" pending={saveCourse.pending} error={saveCourse.error} onSubmit={async () => {
       await saveCourse.run(async () => {
@@ -142,24 +259,13 @@ function CourseWorkspace({ classId, courseId, lessonId }: { classId: string; cou
       <Field label="Titre du cours" value={courseEdit.title} onChange={title => setCourseEdit({ ...courseEdit, title })} maxLength={120} required autoFocus />
       <Field label="Présentation" value={courseEdit.description} onChange={description => setCourseEdit({ ...courseEdit, description })} maxLength={2000} multiline />
     </Modal>}
-    {lessonEdit && <Modal open wide title={lessonEdit.id ? 'Modifier la leçon' : 'Ajouter une leçon'} onClose={() => setLessonEdit(null)} onSubmit={submitLesson}
-      submitLabel="Enregistrer la leçon" pending={saveLesson.pending} error={saveLesson.error}>
-      <Field label="Titre de la leçon" value={lessonEdit.fields.title} onChange={title => changeLessonFields({ title })} maxLength={120} required autoFocus />
-      <Field label="Introduction (facultatif)" value={lessonEdit.fields.summary} onChange={summary => changeLessonFields({ summary })} maxLength={2000} multiline />
-      <Field label="Objectifs pédagogiques (un par ligne)" value={lessonEdit.fields.objectives} onChange={objectives => changeLessonFields({ objectives })} maxLength={2000} multiline />
-      <label className="grid gap-1 text-sm font-medium">Durée estimée en minutes
-        <input type="number" min={1} max={480} required className="rounded-xl border border-stone-300 bg-transparent p-2 dark:border-white/15"
-          value={lessonEdit.fields.minutes || ''} onChange={event => changeLessonFields({ minutes: Number(event.target.value) })} />
-      </label>
-      <LessonBlockEditor blocks={lessonEdit.blocks} onChange={blocks => setLessonEdit({ ...lessonEdit, blocks, blocksChanged: true })} />
-      {course.published && <p className="text-xs text-stone-500">Les changements seront visibles immédiatement par les élèves.</p>}
-    </Modal>}
   </div>
 }
 
-function LessonReader({ lesson, blocks, index, count, teaching, previousUrl, nextUrl, pending, completionError, onEdit, onComplete }: {
-  lesson: Lesson; blocks: LessonBlock[]; index: number; count: number; teaching: boolean; previousUrl?: string; nextUrl?: string;
-  pending: boolean; completionError: string | null; onEdit: () => void; onComplete: () => void;
+function LessonReader({ lesson, blocks, index, count, previousUrl, nextUrl, onPrevious, onNext, pending, completionError, onComplete }: {
+  lesson: Lesson; blocks: LessonBlock[]; index: number; count: number; previousUrl?: string; nextUrl?: string;
+  onPrevious: (event: MouseEvent<HTMLAnchorElement>) => void; onNext: (event: MouseEvent<HTMLAnchorElement>) => void;
+  pending: boolean; completionError: string | null; onComplete: () => void;
 }) {
   const objectives = lesson.objectives.split(/\r?\n/).map(line => line.trim()).filter(Boolean)
   return <div className="aula-lesson-body">
@@ -167,7 +273,6 @@ function LessonReader({ lesson, blocks, index, count, teaching, previousUrl, nex
       <header className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="aula-label"><BookOpen size={15} /> Leçon {index + 1} sur {count} · {lesson.minutes} min</span>
-          {teaching && <Button onClick={onEdit} variant="ghost"><Pencil size={14} /> Modifier la leçon</Button>}
         </div>
         <h1 className="aula-lesson-title">{lesson.title}</h1>
         {lesson.summary && <p className="whitespace-pre-wrap break-words leading-relaxed text-stone-600 dark:text-stone-300">{lesson.summary}</p>}
@@ -180,12 +285,12 @@ function LessonReader({ lesson, blocks, index, count, teaching, previousUrl, nex
         {blocks.map(block => <LessonBlockView key={block.id} block={block} />)}
       </div>
       <footer className="grid gap-3 border-t border-stone-200 pt-5 dark:border-white/10">
-        {!teaching && (lesson.completed ? <p className="inline-flex items-center gap-2 text-sm font-semibold text-emerald-700 dark:text-emerald-400"><Check size={17} /> Leçon terminée</p> :
-          <div><Button variant="primary" onClick={onComplete} pending={pending}><Check size={16} /> Marquer comme terminée</Button></div>)}
+        {lesson.completed ? <p className="inline-flex items-center gap-2 text-sm font-semibold text-emerald-700 dark:text-emerald-400"><Check size={17} /> Leçon terminée</p> :
+          <div><Button variant="primary" onClick={onComplete} pending={pending}><Check size={16} /> Marquer comme terminée</Button></div>}
         <ErrorNote message={completionError} />
         <nav className="flex flex-wrap gap-2" aria-label="Navigation entre les leçons">
-          {previousUrl && <Link className={linkStyle} to={previousUrl}><ArrowLeft size={16} /> Précédente</Link>}
-          {nextUrl && <Link className={linkStyle} to={nextUrl}>Suivante <ArrowRight size={16} /></Link>}
+          {previousUrl && <Link className={linkStyle} to={previousUrl} onClick={onPrevious}><ArrowLeft size={16} /> Précédente</Link>}
+          {nextUrl && <Link className={linkStyle} to={nextUrl} onClick={onNext}>Suivante <ArrowRight size={16} /></Link>}
         </nav>
       </footer>
     </article>

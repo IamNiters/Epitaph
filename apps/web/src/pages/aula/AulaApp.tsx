@@ -1,8 +1,8 @@
 // Aula — education space: organizations, classes, assignments and
 // submissions, backed by the /api/v1 education endpoints.
 
-import { useEffect, useState } from 'react'
-import { Link, NavLink, Route, Routes, useLocation, useMatch, useNavigate } from 'react-router-dom'
+import { lazy, Suspense, useEffect, useState } from 'react'
+import { Link, NavLink, Route, Routes, useLocation, useMatch } from 'react-router-dom'
 import { ChevronRight, GraduationCap, Loader2, LogOut, Moon, Sun } from 'lucide-react'
 import { getAssignment, listClasses, listOrganizations } from '../../api/education'
 import { AuthModal } from '../../components/AuthModal'
@@ -10,18 +10,18 @@ import { useAuth } from '../../context/AuthContext'
 import { useTheme } from '../graphlabs/useTheme'
 import { AssignmentPage } from './AssignmentPage'
 import { ClassPage } from './ClassPage'
-import { CoursePage } from './CoursePage'
 import { HomePage } from './HomePage'
 import { OrganizationPage } from './OrganizationPage'
 import { aulaHome, WorkspaceNav } from './WorkspaceNav'
-import { Button, useLoad } from './ui'
+import { Button, Loading, useLoad } from './ui'
 import './workspace.css'
+
+const CoursePage = lazy(() => import('./CoursePage').then(module => ({ default: module.CoursePage })))
 
 export function AulaApp() {
   const { user, loading, signOut } = useAuth()
   const [theme, toggleTheme] = useTheme()
   const [authMode, setAuthMode] = useState<'login' | 'register' | null>(null)
-  const navigate = useNavigate()
   const { pathname, hash } = useLocation()
   const reading = useMatch('/apps/aula/espace/classes/:id/cours/:courseId/*')
   const classRoute = useMatch('/apps/aula/espace/classes/:id/*')
@@ -102,8 +102,7 @@ export function AulaApp() {
             <Route index element={<HomePage classes={classes} orgs={organizations} />} />
             <Route path="organisations/:id" element={<OrganizationPage />} />
             <Route path="classes/:id" element={<ClassPage />} />
-            <Route path="classes/:id/cours/:courseId" element={<CoursePage />} />
-            <Route path="classes/:id/cours/:courseId/lecons/:lessonId" element={<CoursePage />} />
+            <Route path="classes/:id/cours/:courseId/*" element={<Suspense fallback={<Loading />}><CoursePage /></Suspense>} />
             <Route path="devoirs/:id" element={<AssignmentPage assignment={assignmentDetail} />} />
             <Route path="*" element={<HomePage classes={classes} orgs={organizations} />} />
           </Routes>
