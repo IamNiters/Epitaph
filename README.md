@@ -107,7 +107,7 @@ epitaph/
 │   │       ├── api/                 # Clients HTTP de l’API (session par cookie)
 │   │       ├── components/          # Modales, sections de la landing
 │   │       ├── context/             # Session utilisateur
-│   │       ├── pages/               # Landing, atelier local, aperçus d’applications
+│   │       ├── pages/               # Landing, espace, studios, aperçus d’applications
 │   │       │   ├── graphlabs/       # Studio de workflows IA (nœuds)
 │   │       │   └── layer-studio/    # Éditeur d’images à calques (type Photopea)
 │   │       └── styles/              # Tokens et styles
@@ -300,7 +300,6 @@ Pages principales :
 | `/apps/layer`, `/apps/layer/studio` | Présentation et éditeur d’images à calques |
 | `/apps/aula`, `/apps/aula/espace` | Présentation et espace éducatif Aula (classes, devoirs, rendus) |
 | `/apps/forma`, `/apps/motion`, `/apps/campaign`, `/apps/orbit`, `/apps/collective` | Pages d’aperçu (applications pas encore construites) |
-| `/app` | Atelier et galerie de démonstration, fonctionnement local |
 | `/reset-password` | Réinitialisation du mot de passe (lien reçu par e-mail) |
 
 ## Déploiement
@@ -361,7 +360,6 @@ Ces sauvegardes restent sur le même serveur : il faut encore les copier ailleur
 - GraphLabs : liens depuis la section GraphLabs de la landing vers `/apps/graphlabs`, suppression de workflows, nœud d’image importée.
 - Layer : groupes de calques, styles de calque (ombre, contour…), filtres (flou, netteté, bruit), import/export PSD, édition du texte directement sur le canevas ; la page `/apps/layer` doit renvoyer vers `/apps/layer/studio`.
 - Forma, Motion, Campaign, Orbit, Aula, Collective : applications à construire (seules les pages d’aperçu existent).
-- Atelier `/app` : documents et canevas encore stockés dans le navigateur (`localStorage`), à brancher sur l’API.
 
 **Éducation**
 

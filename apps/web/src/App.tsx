@@ -5,7 +5,6 @@ import { AdminPage } from './pages/AdminPage'
 import { AppPreviewPage } from './pages/AppPreviewPage'
 import { LandingPage } from './pages/LandingPage'
 import { ResetPasswordPage } from './pages/ResetPasswordPage'
-import { WorkspacePage } from './pages/WorkspacePage'
 
 const GraphLabsPage = lazy(() => import('./pages/graphlabs/GraphLabsPage').then(({ GraphLabsPage }) => ({ default: GraphLabsPage })))
 const GraphLabsStudio = lazy(() => import('./pages/graphlabs/GraphLabsStudio').then(({ GraphLabsStudio }) => ({ default: GraphLabsStudio })))
@@ -42,11 +41,8 @@ export function App() {
           <Route path="/espace/parametres" element={<Suspense fallback={<p role="status">Chargement de vos paramètres…</p>}><HubPage view="settings" /></Suspense>} />
           <Route path="/admin" element={<AdminPage />} />
           <Route path="/reset-password" element={<ResetPasswordPage />} />
-          <Route path="/app" element={<WorkspacePage initialView="atelier" />} />
-          <Route path="/app/atelier" element={<WorkspacePage initialView="atelier" />} />
-          <Route path="/app/gallery" element={<WorkspacePage initialView="gallery" />} />
-          <Route path="/app/documents" element={<WorkspacePage initialView="documents" />} />
-          <Route path="/app/design" element={<WorkspacePage initialView="design" />} />
+          {/* The local workshop was removed: old links land on the account space. */}
+          <Route path="/app/*" element={<Navigate to="/espace" replace />} />
           <Route path="/apps/graphlabs" element={<Suspense fallback={<p role="status">Chargement de GraphLabs…</p>}><GraphLabsPage /></Suspense>} />
           <Route path="/apps/graphlabs/studio" element={<Suspense fallback={<p role="status">Chargement du studio GraphLabs…</p>}><GraphLabsStudio /></Suspense>} />
           <Route path="/apps/layer/studio" element={<Suspense fallback={<p role="status">Chargement de l’éditeur Layer…</p>}><LayerStudio /></Suspense>} />
