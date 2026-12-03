@@ -852,8 +852,10 @@ function Studio({
                   aria-label="Workflow actif"
                   value={workflowId ?? ''}
                   onChange={async (e) => {
+                    // Read it now: React puts the controlled value back once the handler yields.
+                    const next = e.target.value
                     if (!(await persist())) return
-                    updateUrl({ project: projectId, workflow: e.target.value })
+                    updateUrl({ project: projectId, workflow: next })
                   }}
                   className="hidden sm:block max-w-44 rounded-xl border border-stone-200/80 dark:border-white/10 bg-white/80 dark:bg-white/[0.05] px-2.5 py-1.5 text-xs font-medium text-stone-800 dark:text-stone-100 outline-none focus:border-[#C8B5F5]"
                 >
