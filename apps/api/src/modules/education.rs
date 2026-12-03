@@ -364,6 +364,14 @@ pub async fn require_class_teacher(db: &PgPool, class: Uuid, user: Uuid) -> AppR
     }
 }
 
+pub async fn require_class_exists(db: &PgPool, class: Uuid) -> AppResult<()> {
+    let found: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM classes WHERE id = $1)")
+        .bind(class)
+        .fetch_one(db)
+        .await?;
+    found.then_some(()).ok_or(AppError::NotFound)
+}
+
 pub async fn require_class_member(db: &PgPool, class: Uuid, user: Uuid) -> AppResult<String> {
     class_role(db, class, user).await?.ok_or(AppError::NotFound)
 }

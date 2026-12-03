@@ -6,6 +6,7 @@ import {
   KeyRound,
   Loader2,
   Lock,
+  MonitorPlay,
   ShieldCheck,
   Users,
   X,
@@ -19,6 +20,8 @@ interface ClasseViewProps {
   galleryPublic: boolean
   onToggleGalleryPublic: (next: boolean) => Promise<void>
   onClassesChange: (next: Classroom[]) => void
+  /** Opens a supervised student's workspace (teachers, administrators). */
+  onOpenWorkspace?: (userId: string) => void
 }
 
 export function ClasseView({
@@ -27,6 +30,7 @@ export function ClasseView({
   galleryPublic,
   onToggleGalleryPublic,
   onClassesChange,
+  onOpenWorkspace,
 }: ClasseViewProps) {
   const [selectedClassId, setSelectedClassId] = useState<string | null>(classes[0]?.id ?? null)
   const [galleries, setGalleries] = useState<ClassmateGallery[]>([])
@@ -56,7 +60,8 @@ export function ClasseView({
         if (!active) return
         setGalleries(list)
         if (!selectedMemberId || !list.some((m) => m.userId === selectedMemberId)) {
-          const firstPublic = list.find((m) => m.userId !== currentUserId && m.galleryPublic) ?? list[0]
+          const firstPublic =
+            list.find((m) => m.userId !== currentUserId && (m.galleryPublic || m.supervised)) ?? list[0]
           setSelectedMemberId(firstPublic?.userId ?? null)
         }
       })
@@ -138,7 +143,7 @@ export function ClasseView({
                   {galleryPublic ? 'Ma galerie est visible par la classe' : 'Ma galerie est en privé'}
                 </div>
                 <div className="text-[11px] text-stone-400">
-                  L&apos;enseignant garde accès aux projets déposés dans Rendus.
+                  Vos enseignants voient toujours vos projets, workflows et médias.
                 </div>
               </div>
             </div>
@@ -260,8 +265,16 @@ export function ClasseView({
                             </div>
                           </div>
                         </div>
-                        {member.galleryPublic ? (
-                          <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 shrink-0">
+                        {member.galleryPublic || member.supervised ? (
+                          <span
+                            className={`inline-flex items-center gap-1 text-[10px] font-medium px-2 py-0.5 rounded-full shrink-0 ${
+                              member.galleryPublic
+                                ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
+                                : 'bg-stone-200/70 dark:bg-white/10 text-stone-600 dark:text-stone-300'
+                            }`}
+                            title={member.galleryPublic ? undefined : 'Galerie privée, visible par vous en tant qu’enseignant'}
+                          >
+                            {!member.galleryPublic && <Lock size={10} />}
                             {member.media.length} média{member.media.length > 1 ? 's' : ''}
                           </span>
                         ) : (
@@ -286,11 +299,25 @@ export function ClasseView({
                         Galerie de {selectedMember.displayName}
                       </h2>
                       <p className="text-xs text-stone-400">
-                        {selectedMember.galleryPublic
-                          ? `${selectedMember.media.length} création(s) partagée(s) avec la classe`
-                          : 'Cet utilisateur a choisi de garder sa galerie privée.'}
+                        {selectedMember.supervised
+                          ? `${selectedMember.media.length} création(s)${
+                              selectedMember.galleryPublic ? '' : ' · galerie privée, visible par vous en tant qu’enseignant'
+                            }`
+                          : selectedMember.galleryPublic
+                            ? `${selectedMember.media.length} création(s) partagée(s) avec la classe`
+                            : 'Cet utilisateur a choisi de garder sa galerie privée.'}
                       </p>
                     </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                    {onOpenWorkspace && selectedMember.supervised && selectedMember.userId !== currentUserId && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenWorkspace(selectedMember.userId)}
+                        className="btn-primary inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-[11px] font-medium"
+                      >
+                        <MonitorPlay size={13} /> Ouvrir son espace
+                      </button>
+                    )}
                     {selectedMember.galleryPublic ? (
                       <span className="inline-flex items-center gap-1.5 text-[11px] font-medium px-3 py-1 rounded-full bg-emerald-500/12 text-emerald-700 dark:text-emerald-300">
                         <ShieldCheck size={13} /> Galerie publique
@@ -300,9 +327,10 @@ export function ClasseView({
                         <Lock size={13} /> Galerie privée
                       </span>
                     )}
+                    </div>
                   </div>
 
-                  {!selectedMember.galleryPublic ? (
+                  {!selectedMember.galleryPublic && !selectedMember.supervised ? (
                     <div className="py-16 text-center flex flex-col items-center gap-2 text-stone-400">
                       <Lock size={26} />
                       <p className="text-sm font-medium text-stone-600 dark:text-stone-300">
@@ -339,6 +367,11 @@ export function ClasseView({
                               loading="lazy"
                               className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
                             />
+                          )}
+                          {item.isPublic === false && (
+                            <span className="absolute top-2 left-2 inline-flex items-center gap-1 text-[10px] font-medium px-1.5 py-0.5 rounded-md bg-black/60 text-white">
+                              <Lock size={10} /> Privé
+                            </span>
                           )}
                           <div className="absolute inset-x-0 bottom-0 p-2.5 bg-gradient-to-t from-black/70 via-black/25 to-transparent text-white opacity-0 group-hover:opacity-100 transition-opacity">
                             <div className="text-[11px] font-medium truncate">{item.originalFilename}</div>

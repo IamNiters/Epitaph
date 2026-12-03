@@ -99,6 +99,7 @@ pub async fn build_state(
         llm,
         secrets,
         llm_limiter: Arc::new(RateLimiter::per_minute(config.llm_rate_limit_per_minute)),
+        live: Arc::new(Default::default()),
         http: reqwest::Client::builder()
             .timeout(Duration::from_secs(300))
             .build()?,

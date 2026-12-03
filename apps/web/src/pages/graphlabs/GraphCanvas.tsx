@@ -51,6 +51,10 @@ interface GraphCanvasProps {
   media?: Media[]
   onUploadMedia?: (file: File) => Promise<Media | null>
   account?: string
+  /** Other people's pointers in the workflow (graph coordinates). */
+  remoteCursors?: { connId: string; x: number; y: number; name: string; color: string }[]
+  /** Reports the local pointer in graph coordinates (`null` when it leaves). */
+  onCursorMove?: (point: Point | null) => void
 }
 
 type Drag =
@@ -89,6 +93,8 @@ export function GraphCanvas({
   media,
   onUploadMedia,
   account,
+  remoteCursors,
+  onCursorMove,
 }: GraphCanvasProps) {
   const containerRef = useRef<HTMLDivElement>(null)
   const graphRef = useRef(graph)
@@ -519,6 +525,8 @@ export function GraphCanvas({
         setConnectMenu(null)
         setDrag({ kind: 'pan', start: { x: e.clientX, y: e.clientY }, origin: { x: viewport.x, y: viewport.y } })
       }}
+      onPointerMove={onCursorMove ? (e) => onCursorMove(toGraph(e.clientX, e.clientY)) : undefined}
+      onPointerLeave={onCursorMove ? () => onCursorMove(null) : undefined}
     >
       {/* Transformed graph layer */}
       <div
@@ -646,6 +654,24 @@ export function GraphCanvas({
               setSelectedNode(null)
             }}
           />
+        ))}
+        {remoteCursors?.map((c) => (
+          <div
+            key={c.connId}
+            className="absolute left-0 top-0 pointer-events-none z-50 transition-transform duration-75 ease-linear"
+            style={{ transform: `translate(${c.x}px, ${c.y}px) scale(${1 / viewport.zoom})`, transformOrigin: '0 0' }}
+            aria-hidden="true"
+          >
+            <svg width="18" height="20" viewBox="0 0 18 20" style={{ filter: 'drop-shadow(0 1px 1px rgba(0,0,0,.3))' }}>
+              <path d="M1 1 L1 16 L5.5 12 L8.5 19 L11 18 L8 11 L14 11 Z" fill={c.color} stroke="#fff" strokeWidth="1.5" strokeLinejoin="round" />
+            </svg>
+            <span
+              className="absolute left-4 top-4 whitespace-nowrap rounded-md px-1.5 py-0.5 text-[11px] font-medium text-white shadow"
+              style={{ background: c.color }}
+            >
+              {c.name}
+            </span>
+          </div>
         ))}
       </div>
 

@@ -98,7 +98,7 @@ pub async fn csrf_guard(
     next.run(request).await
 }
 
-fn origin_allowed(state: &AppState, headers: &HeaderMap) -> bool {
+pub fn origin_allowed(state: &AppState, headers: &HeaderMap) -> bool {
     let Some(origin) = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok()) else {
         return false;
     };

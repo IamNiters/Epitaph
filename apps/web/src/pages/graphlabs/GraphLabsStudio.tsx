@@ -4,6 +4,8 @@ import {
   ArrowLeft,
   Check,
   CloudOff,
+  Eye,
+  EyeOff,
   Loader2,
   MessageSquare,
   Moon,
@@ -13,6 +15,7 @@ import {
   Sparkles,
   Sun,
   Trash2,
+  X,
 } from 'lucide-react'
 import { fetchSources, formatCredits, type PaymentSource } from '../../api/billing'
 import { isApiError, type UpdateProfilePayload, type User } from '../../api/client'
@@ -23,7 +26,9 @@ import {
   deleteWorkflow,
   fetchCatalog,
   fetchGeneration,
+  fetchSupervisedWorkspace,
   fetchWorkflow,
+  mediaUrl,
   listAllMedia,
   listClassBattles,
   listProjects,
@@ -44,6 +49,7 @@ import { defaultOptions, generationInputError, imagesFor, mediaForInput, normali
 import { GraphCanvas } from './GraphCanvas'
 import { GraphLabsDemo } from './GraphLabsDemo'
 import { useTheme } from './useTheme'
+import { applyPatch, useLiveWorkflow, type GraphPatch, type LivePeer } from './useLiveWorkflow'
 import { AiChatSidebar } from './views/AiChatSidebar'
 import { BattlePromptView } from './views/BattlePromptView'
 import { ClasseView } from './views/ClasseView'
@@ -228,6 +234,14 @@ function Studio({
     rawTab && VALID_SECTIONS.has(rawTab) ? rawTab : 'dashboard'
   const projectId = params.get('project')
   const workflowId = params.get('workflow')
+  // Supervision: a teacher or administrator browsing a student's workspace.
+  const asParam = params.get('as')
+  const supervisedId = asParam && asParam !== user.id ? asParam : null
+  const supervising = supervisedId !== null
+  const [supervisedName, setSupervisedName] = useState('')
+  const [invisible, setInvisible] = useState(true)
+  const [reloadKey, setReloadKey] = useState(0)
+  const loadedViewport = useRef<Graph['viewport'] | null>(null)
 
   const [catalog, setCatalog] = useState<CatalogModel[]>([])
   // Payment sources (own key, class keys, organization keys) and the one
@@ -315,15 +329,11 @@ function Studio({
   const projectsBoot = useRef<Promise<Project[]> | null>(null)
   const workflowsBoot = useRef(new Map<string, Promise<WorkflowSummary[]>>())
 
-  // Bootstrap catalog, projects, all user media, classes & active battle count.
+  // Bootstrap catalog, classes & active battle count.
   useEffect(() => {
     fetchCatalog()
       .then((c) => setCatalog(c.models))
       .catch((e) => setError(errorMessage(e)))
-
-    listAllMedia()
-      .then(setAllMedia)
-      .catch(() => {})
 
     listClasses()
       .then((clsList) => {
@@ -335,20 +345,45 @@ function Studio({
         }
       })
       .catch(() => {})
-
-    projectsBoot.current ??= listProjects().then(async (list) =>
-      list.length > 0 ? list : [await createProject('Projet GraphLabs')],
-    )
-    projectsBoot.current
-      .then((list) => {
-        setProjects(list)
-        if (!projectId || !list.some((p) => p.id === projectId)) {
-          updateUrl({ project: list[0].id, workflow: null })
-        }
-      })
-      .catch((e) => setError(errorMessage(e)))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  // Projects and media: the user's own, or the supervised student's.
+  useEffect(() => {
+    let active = true
+    setProjects([])
+    setWorkflows([])
+    setAllMedia([])
+    const pick = (list: Project[]) => {
+      if (!active) return
+      setProjects(list)
+      if (!projectId || !list.some((p) => p.id === projectId)) {
+        updateUrl({ project: list[0]?.id ?? null, workflow: null })
+      }
+    }
+    if (supervisedId) {
+      fetchSupervisedWorkspace(supervisedId)
+        .then((ws) => {
+          if (!active) return
+          setSupervisedName(ws.user.displayName)
+          setAllMedia(ws.media)
+          pick(ws.projects)
+        })
+        .catch((e) => active && setError(errorMessage(e)))
+    } else {
+      listAllMedia()
+        .then((m) => active && setAllMedia(m))
+        .catch(() => {})
+      projectsBoot.current ??= listProjects().then(async (list) =>
+        list.length > 0 ? list : [await createProject('Projet GraphLabs')],
+      )
+      projectsBoot.current.then(pick).catch((e) => active && setError(errorMessage(e)))
+    }
+    return () => {
+      active = false
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [supervisedId])
 
   // Workflows of selected project.
   useEffect(() => {
@@ -359,7 +394,9 @@ function Studio({
       boot.set(
         projectId,
         listWorkflows(projectId).then(async (list) =>
-          list.length > 0 ? list : [await createWorkflow(projectId, 'Mon premier workflow', starterGraph(catalog))],
+          list.length > 0 || supervising
+            ? list
+            : [await createWorkflow(projectId, 'Mon premier workflow', starterGraph(catalog))],
         ),
       )
     }
@@ -370,7 +407,7 @@ function Studio({
         if (!active) return
         setWorkflows(list)
         if (!workflowId || !list.some((w) => w.id === workflowId)) {
-          updateUrl({ project: projectId, workflow: list[0].id })
+          updateUrl({ project: projectId, workflow: list[0]?.id ?? null })
         }
       })
       .catch((e) => active && setError(errorMessage(e)))
@@ -378,7 +415,7 @@ function Studio({
       active = false
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [projectId, catalog.length])
+  }, [projectId, catalog.length, supervising])
 
   // Open selected workflow.
   useEffect(() => {
@@ -389,7 +426,10 @@ function Studio({
     fetchWorkflow(projectId, workflowId)
       .then((wf) => {
         if (!active) return
-        setGraph(withHandedPrompt(normalizeGraph(wf.graph)))
+        const loaded = normalizeGraph(wf.graph)
+        loadedViewport.current = loaded.viewport
+        liveRef.current.resetBase(loaded)
+        setGraph(supervising ? loaded : withHandedPrompt(loaded))
         setName(wf.name)
         setSaveState('saved')
       })
@@ -397,7 +437,8 @@ function Studio({
     return () => {
       active = false
     }
-  }, [projectId, workflowId])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [projectId, workflowId, reloadKey])
 
   // Autosave
   const persist = useCallback(async () => {
@@ -414,7 +455,8 @@ function Studio({
           const saved = await saveWorkflow(
             projectId,
             workflowId,
-            current,
+            // A supervisor's pan and zoom are their own: keep the student's.
+            supervising && loadedViewport.current ? { ...current, viewport: loadedViewport.current } : current,
             nameRef.current.trim() || undefined,
           )
           setWorkflows((list) =>
@@ -442,7 +484,7 @@ function Studio({
     } finally {
       pendingSave.current = null
     }
-  }, [projectId, workflowId])
+  }, [projectId, workflowId, supervising])
 
   useEffect(() => {
     if (!dirty.current) return
@@ -450,14 +492,50 @@ function Studio({
     return () => window.clearTimeout(t)
   }, [graph, name, persist])
 
-  const changeGraph = useCallback((next: Graph) => {
-    dirty.current = true
-    setGraph(next)
-  }, [])
+  // Live room of the open workflow: presence, cursors, node patches.
+  const watchOnly = supervising && invisible
+  const live = useLiveWorkflow({
+    workflowId: activeSection === 'studio' ? workflowId : null,
+    invisible: supervising && invisible,
+    onPatch: (patch: GraphPatch) => {
+      liveRef.current.absorb(patch)
+      setGraph((g) => (g ? applyPatch(g, patch) : g))
+    },
+    onResync: () => setReloadKey((k) => k + 1),
+  })
+  const liveRef = useRef(live)
+  liveRef.current = live
+  const [watchNotice, setWatchNotice] = useState(false)
+
+  const changeGraph = useCallback(
+    (next: Graph) => {
+      const current = graphRef.current
+      const viewportOnly =
+        current !== null &&
+        next.nodes === current.nodes &&
+        next.edges === current.edges &&
+        next.nodeCounters === current.nodeCounters
+      if (watchOnly && !viewportOnly) {
+        // Invisible supervisors only watch: ignore edits.
+        setWatchNotice(true)
+        return
+      }
+      // Panning and zooming are personal while supervising.
+      if (!(supervising && viewportOnly)) dirty.current = true
+      setGraph(next)
+      liveRef.current.publish(next)
+    },
+    [watchOnly, supervising],
+  )
 
   const patchNode = useCallback((nodeId: string, patch: (n: GraphNode) => GraphNode) => {
     dirty.current = true
-    setGraph((g) => (g ? updateNode(g, nodeId, patch) : g))
+    setGraph((g) => {
+      if (!g) return g
+      const next = updateNode(g, nodeId, patch)
+      liveRef.current.publish(next)
+      return next
+    })
   }, [])
 
   const refreshSources = useCallback(() => {
@@ -551,7 +629,7 @@ function Studio({
     .join(',')
 
   useEffect(() => {
-    if (!runningJobs) return
+    if (!runningJobs || supervising) return
     const t = window.setInterval(async () => {
       for (const entry of runningJobs.split(',')) {
         const [nodeId, jobId] = entry.split('|')
@@ -580,7 +658,7 @@ function Studio({
       }
     }, POLL_MS)
     return () => window.clearInterval(t)
-  }, [runningJobs, patchNode])
+  }, [runningJobs, patchNode, supervising])
 
   // Apply AI Chat suggested prompt straight into the first TEXT node in AI Studio
   const handleApplyChatPrompt = useCallback(
@@ -695,12 +773,28 @@ function Studio({
 
   const readyCount = graph ? runnable(graph).length : 0
 
+  /** Leaves a student's workspace and returns to the class view. */
+  async function exitSupervision(tab: GraphLabsSectionId = 'classe') {
+    if (!(await persist())) return
+    setParams(new URLSearchParams({ tab }), { replace: true })
+  }
+
+  async function openWorkspace(studentId: string) {
+    if (!(await persist())) return
+    setInvisible(true)
+    setParams(new URLSearchParams({ tab: 'studio', as: studentId }), { replace: true })
+  }
+
   return (
     <div className="flex-1 flex min-h-0 relative overflow-hidden">
       {/* Left Navigation Sidebar (Trame-inspired structure in Epitaph design system) */}
       <GraphLabsSidebar
         activeSection={activeSection}
         onSelectSection={async (section) => {
+          if (supervising && section !== 'studio' && section !== 'galerie') {
+            await exitSupervision(section)
+            return
+          }
           if (activeSection === 'studio') await persist()
           updateUrl({ tab: section })
         }}
@@ -716,7 +810,13 @@ function Studio({
             updateUrl({ project: id, workflow: null })
           }
         }}
-        onCreateProject={handleCreateProject}
+        onCreateProject={async (folderName) => {
+          if (supervising) {
+            setError('Les dossiers se créent depuis votre propre espace.')
+            return
+          }
+          await handleCreateProject(folderName)
+        }}
         theme={theme}
         toggleTheme={toggleTheme}
         collapsed={sidebarCollapsed}
@@ -763,6 +863,7 @@ function Studio({
                     </option>
                   ))}
                 </select>
+                {!supervising && (<>
                 <button
                   type="button"
                   onClick={() => void handleNewWorkflow()}
@@ -782,10 +883,12 @@ function Studio({
                 >
                   <Trash2 size={13} />
                 </button>
+                </>)}
                 {graph && (
                   <input
                     aria-label="Nom du workflow"
                     value={name}
+                    readOnly={watchOnly}
                     maxLength={120}
                     onChange={(e) => {
                       dirty.current = true
@@ -795,6 +898,7 @@ function Studio({
                   />
                 )}
                 <SaveBadge state={saveState} />
+                <PresenceChips peers={live.peers} />
               </>
             ) : (
               <span className="text-xs font-semibold uppercase tracking-widest text-stone-500 dark:text-stone-400">
@@ -809,7 +913,7 @@ function Studio({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            {(activeSection === 'studio' || activeSection === 'galerie') && (
+            {!supervising && (activeSection === 'studio' || activeSection === 'galerie') && (
               <>
                 {sources && sources.length === 0 && (
                   <Link
@@ -840,7 +944,7 @@ function Studio({
                 )}
               </>
             )}
-            {activeSection === 'studio' && (
+            {activeSection === 'studio' && !supervising && (
               <>
                 <button
                   type="button"
@@ -867,6 +971,20 @@ function Studio({
             )}
           </div>
         </header>
+
+        {supervising && (
+          <SupervisionBanner
+            name={supervisedName}
+            invisible={invisible}
+            onToggleInvisible={() => {
+              setWatchNotice(false)
+              setInvisible((v) => !v)
+            }}
+            notice={watchNotice && invisible}
+            peers={live.peers}
+            onExit={() => void exitSupervision()}
+          />
+        )}
 
         {error && (
           <div
@@ -902,6 +1020,7 @@ function Studio({
               await handleSaveProfile({ galleryPublic: next })
             }}
             onClassesChange={setClasses}
+            onOpenWorkspace={(id) => void openWorkspace(id)}
           />
         )}
 
@@ -917,14 +1036,29 @@ function Studio({
                   onOpenSettings={() => updateUrl({ tab: 'parametres' })}
                   onChange={changeGraph}
                   onRun={run}
+                  blockedReason={supervising ? 'Les générations se lancent depuis le compte de l’élève.' : undefined}
                   media={allMedia}
-                  onUploadMedia={async (file) => {
-                    if (!projectId) return null
-                    const created = await uploadMedia(projectId, file)
-                    setAllMedia((list) => [created, ...list])
-                    return created
-                  }}
+                  onUploadMedia={
+                    supervising
+                      ? undefined
+                      : async (file) => {
+                          if (!projectId) return null
+                          const created = await uploadMedia(projectId, file)
+                          setAllMedia((list) => [created, ...list])
+                          return created
+                        }
+                  }
+                  remoteCursors={live.cursors}
+                  onCursorMove={watchOnly ? undefined : live.sendCursor}
                 />
+              ) : supervising && workflows.length === 0 && projects.length > 0 ? (
+                <div className="h-full flex items-center justify-center text-sm text-stone-500" role="status">
+                  Aucun workflow dans ce dossier.
+                </div>
+              ) : supervising && projects.length === 0 && supervisedName ? (
+                <div className="h-full flex items-center justify-center text-sm text-stone-500" role="status">
+                  {supervisedName} n’a encore aucun projet.
+                </div>
               ) : (
                 <div className="h-full flex items-center justify-center text-sm text-stone-500" role="status">
                   <Loader2 size={16} className="animate-spin mr-2" /> Chargement du workflow…
@@ -934,7 +1068,7 @@ function Studio({
 
             {/* Right-hand integrated AI Chat Sidebar */}
             <AiChatSidebar
-              open={chatOpen}
+              open={chatOpen && !supervising}
               projectId={projectId}
               activePromptContext={activePromptContext}
               onClose={() => setChatOpen(false)}
@@ -943,7 +1077,16 @@ function Studio({
           </div>
         )}
 
-        {activeSection === 'galerie' && (
+        {activeSection === 'galerie' && supervising && (
+          <SupervisedGallery
+            name={supervisedName}
+            media={allMedia}
+            projects={projects}
+            projectId={galleryFolderFilter}
+          />
+        )}
+
+        {activeSection === 'galerie' && !supervising && (
           <>
             <GalerieView
               media={allMedia}
@@ -996,6 +1139,138 @@ function Studio({
             displayName={user.displayName}
             onSavePreferences={handleSaveProfile}
           />
+        )}
+      </div>
+    </div>
+  )
+}
+
+function PresenceChips({ peers }: { peers: LivePeer[] }) {
+  const visible = peers.filter((p) => !p.invisible)
+  if (visible.length === 0) return null
+  return (
+    <span className="hidden sm:inline-flex items-center gap-1.5 pl-1" aria-label="Personnes présentes">
+      {visible.map((p) => (
+        <span
+          key={p.connId}
+          title={`${p.name}${p.role === 'supervisor' ? ' (enseignant)' : ''} est sur ce workflow`}
+          className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium text-white"
+          style={{ background: p.color }}
+        >
+          {p.name.split(' ')[0]}
+        </span>
+      ))}
+    </span>
+  )
+}
+
+function SupervisionBanner({
+  name,
+  invisible,
+  onToggleInvisible,
+  notice,
+  peers,
+  onExit,
+}: {
+  name: string
+  invisible: boolean
+  onToggleInvisible: () => void
+  notice: boolean
+  peers: LivePeer[]
+  onExit: () => void
+}) {
+  const studentHere = peers.some((p) => p.role === 'owner')
+  return (
+    <div className="relative z-30 flex flex-wrap items-center gap-x-3 gap-y-1.5 px-4 md:px-5 py-2 text-xs border-b border-[#C8B5F5]/60 bg-[#C8B5F5]/20 dark:bg-[#C8B5F5]/10 text-stone-800 dark:text-stone-100">
+      <span className="font-semibold">Espace de {name || '…'}</span>
+      <span className="text-stone-500 dark:text-stone-400">
+        {studentHere ? 'En ligne sur ce workflow' : 'Hors ligne sur ce workflow'}
+      </span>
+      {notice && (
+        <span className="text-[#5b3fd6] dark:text-[#d9ccff]">
+          Mode invisible : passez en visible pour modifier les nœuds.
+        </span>
+      )}
+      <span className="flex-1" />
+      <button
+        type="button"
+        onClick={onToggleInvisible}
+        aria-pressed={!invisible}
+        title={
+          invisible
+            ? 'Vous observez sans apparaître. Passez en visible pour que l’élève voie votre curseur et vos modifications.'
+            : 'L’élève voit votre curseur et vos modifications.'
+        }
+        className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full font-medium border ${
+          invisible
+            ? 'bg-white/80 dark:bg-white/[0.06] border-stone-300/80 dark:border-white/15'
+            : 'bg-stone-900 dark:bg-white text-white dark:text-stone-900 border-transparent'
+        }`}
+      >
+        {invisible ? <EyeOff size={13} /> : <Eye size={13} />}
+        {invisible ? 'Invisible' : 'Visible · je peux aider'}
+      </button>
+      <button
+        type="button"
+        onClick={onExit}
+        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full font-medium hover:bg-white/60 dark:hover:bg-white/10"
+      >
+        <X size={13} /> Quitter
+      </button>
+    </div>
+  )
+}
+
+function SupervisedGallery({
+  name,
+  media,
+  projects,
+  projectId,
+}: {
+  name: string
+  media: Media[]
+  projects: Project[]
+  projectId: string | null
+}) {
+  const items = projectId ? media.filter((m) => m.projectId === projectId) : media
+  const folder = projects.find((p) => p.id === projectId)
+  return (
+    <div className="flex-1 overflow-y-auto p-5 md:p-8">
+      <div className="max-w-6xl mx-auto flex flex-col gap-4">
+        <div>
+          <h1 className="text-xl font-semibold tracking-tight text-stone-900 dark:text-stone-50">
+            Bibliothèque de {name || '…'}
+          </h1>
+          <p className="text-xs text-stone-500 dark:text-stone-400">
+            {folder ? `Dossier « ${folder.name} » · ` : ''}
+            {items.length} média{items.length > 1 ? 's' : ''}, privés compris
+          </p>
+        </div>
+        {items.length === 0 ? (
+          <p className="py-16 text-center text-xs text-stone-400">Aucun média.</p>
+        ) : (
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
+            {items.map((item) => (
+              <a
+                key={item.id}
+                href={mediaUrl(item.id)}
+                target="_blank"
+                rel="noreferrer"
+                className="group relative aspect-square rounded-2xl overflow-hidden border border-stone-200/80 dark:border-white/10 bg-stone-100 dark:bg-stone-900"
+              >
+                {item.kind === 'video' ? (
+                  <video src={mediaUrl(item.id)} muted preload="metadata" className="w-full h-full object-cover" />
+                ) : (
+                  <img src={mediaUrl(item.id)} alt={item.originalFilename} loading="lazy" className="w-full h-full object-cover" />
+                )}
+                {item.isPublic === false && (
+                  <span className="absolute top-2 left-2 text-[10px] font-medium px-1.5 py-0.5 rounded-md bg-black/60 text-white">
+                    Privé
+                  </span>
+                )}
+              </a>
+            ))}
+          </div>
         )}
       </div>
     </div>

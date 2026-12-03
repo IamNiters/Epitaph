@@ -45,7 +45,28 @@ export interface ClassmateGallery {
   displayName: string
   role: string
   galleryPublic: boolean
+  /** The caller sees every item of this member (teacher, administrator). */
+  supervised: boolean
   media: Media[]
+}
+
+export interface SupervisedWorkspace {
+  user: { id: string; displayName: string; galleryPublic: boolean }
+  projects: Project[]
+  media: Media[]
+}
+
+/** A student's projects and media, for their teachers and site administrators. */
+export const fetchSupervisedWorkspace = (userId: string) =>
+  apiRequest<SupervisedWorkspace>(`/supervision/users/${userId}`)
+
+/** WebSocket URL of a workflow's live room. */
+export function liveWorkflowUrl(workflowId: string, invisible: boolean) {
+  const base = new URL(API_BASE || window.location.origin, window.location.origin)
+  base.protocol = base.protocol === 'https:' ? 'wss:' : 'ws:'
+  base.pathname = `${base.pathname.replace(/\/$/, '')}/api/v1/live/workflows/${workflowId}`
+  base.search = invisible ? '?invisible=true' : ''
+  return base.toString()
 }
 
 export const listAllMedia = () => apiRequest<Media[]>('/media')

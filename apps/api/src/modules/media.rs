@@ -3,7 +3,7 @@ use serde::Serialize;
 use sqlx::{FromRow, PgPool};
 use uuid::Uuid;
 
-use super::{admin::is_site_admin_sql, projects::can_read};
+use super::projects::can_read;
 use crate::error::{AppError, AppResult};
 
 #[derive(Debug, Serialize, FromRow)]
@@ -27,6 +27,8 @@ pub struct Media {
 #[serde(rename_all = "camelCase")]
 pub struct ClassmateGallery {
     pub user_id: Uuid,
+    /// The caller sees every item of this member (teacher or administrator).
+    pub supervised: bool,
     pub display_name: String,
     pub role: String,
     pub gallery_public: bool,
@@ -138,8 +140,8 @@ pub async fn find_by_id(db: &PgPool, id: Uuid) -> AppResult<Media> {
 
 /// Readable by: owner, reviewing teacher of a submitted project, a classmate
 /// when both the owner's gallery and the media item are public, or any class
-/// member viewing an entry in a class Battle Prompt. Site administrators can
-/// read every media item.
+/// member viewing an entry in a class Battle Prompt. Supervisors (site
+/// administrators, the owner's teachers) read everything via `can_read`.
 pub async fn find_readable(db: &PgPool, user: Uuid, id: Uuid) -> AppResult<Media> {
     sqlx::query_as(&format!(
         "SELECT {COLUMNS} FROM media m
@@ -161,10 +163,8 @@ pub async fn find_readable(db: &PgPool, user: Uuid, id: Uuid) -> AppResult<Media
                  JOIN class_members cm ON cm.class_id = bs.class_id
                  WHERE be.media_id = m.id AND cm.user_id = $2
              )
-             OR {}
          )",
-        can_read(2),
-        is_site_admin_sql(2)
+        can_read(2)
     ))
     .bind(id)
     .bind(user)
@@ -194,8 +194,14 @@ pub async fn set_visibility(
 }
 
 /// Lists all members of a class together with their public media items (empty
-/// when a member has set their gallery to private).
-pub async fn list_class_galleries(db: &PgPool, class_id: Uuid) -> AppResult<Vec<ClassmateGallery>> {
+/// when a member has set their gallery to private). With `everything`
+/// (teachers of the class, site administrators) every item of every member
+/// is listed, private ones included.
+pub async fn list_class_galleries(
+    db: &PgPool,
+    class_id: Uuid,
+    everything: bool,
+) -> AppResult<Vec<ClassmateGallery>> {
     #[derive(FromRow)]
     struct MemberRow {
         user_id: Uuid,
@@ -217,13 +223,15 @@ pub async fn list_class_galleries(db: &PgPool, class_id: Uuid) -> AppResult<Vec<
 
     let mut out = Vec::with_capacity(members.len());
     for m in members {
-        let items = if m.gallery_public {
+        let items = if m.gallery_public || everything {
             sqlx::query_as(&format!(
                 "SELECT {COLUMNS} FROM media m
-                 WHERE m.owner_id = $1 AND m.is_public = true
-                 ORDER BY m.created_at DESC LIMIT 36"
+                 WHERE m.owner_id = $1 AND ($2 OR m.is_public = true)
+                 ORDER BY m.created_at DESC LIMIT $3"
             ))
             .bind(m.user_id)
+            .bind(everything)
+            .bind(if everything { 200_i64 } else { 36 })
             .fetch_all(db)
             .await?
         } else {
@@ -234,6 +242,7 @@ pub async fn list_class_galleries(db: &PgPool, class_id: Uuid) -> AppResult<Vec<
             display_name: m.display_name,
             role: m.role,
             gallery_public: m.gallery_public,
+            supervised: everything,
             media: items,
         });
     }
