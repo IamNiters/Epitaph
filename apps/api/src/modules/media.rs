@@ -3,7 +3,7 @@ use serde::Serialize;
 use sqlx::{FromRow, PgPool};
 use uuid::Uuid;
 
-use super::projects::can_read;
+use super::{admin::is_site_admin_sql, projects::can_read};
 use crate::error::{AppError, AppResult};
 
 #[derive(Debug, Serialize, FromRow)]
@@ -138,7 +138,8 @@ pub async fn find_by_id(db: &PgPool, id: Uuid) -> AppResult<Media> {
 
 /// Readable by: owner, reviewing teacher of a submitted project, a classmate
 /// when both the owner's gallery and the media item are public, or any class
-/// member viewing an entry in a class Battle Prompt.
+/// member viewing an entry in a class Battle Prompt. Site administrators can
+/// read every media item.
 pub async fn find_readable(db: &PgPool, user: Uuid, id: Uuid) -> AppResult<Media> {
     sqlx::query_as(&format!(
         "SELECT {COLUMNS} FROM media m
@@ -160,8 +161,10 @@ pub async fn find_readable(db: &PgPool, user: Uuid, id: Uuid) -> AppResult<Media
                  JOIN class_members cm ON cm.class_id = bs.class_id
                  WHERE be.media_id = m.id AND cm.user_id = $2
              )
+             OR {}
          )",
-        can_read(2)
+        can_read(2),
+        is_site_admin_sql(2)
     ))
     .bind(id)
     .bind(user)

@@ -1,3 +1,4 @@
+mod admin;
 mod auth;
 mod battles;
 mod billing;
@@ -217,6 +218,9 @@ pub fn router(state: AppState) -> Router {
             get(education::list_submissions),
         )
         .route("/submissions/{id}", axum::routing::patch(education::review))
+        // Site administration
+        .route("/admin/organizations", get(admin::organizations))
+        .route("/admin/media", get(admin::media))
         // Public
         .route("/waitlist", post(waitlist::join))
         .fallback(|| async { AppError::NotFound });

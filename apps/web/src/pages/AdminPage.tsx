@@ -1,5 +1,6 @@
 ﻿import { Link } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
+import { AdminMediaPanel } from './AdminMediaPanel'
 
 export function AdminPage() {
   const { user, loading } = useAuth()
@@ -20,6 +21,7 @@ export function AdminPage() {
             {!user && <p><Link className="back-link" to="/">Se connecter depuis l’accueil</Link></p>}
           </section>
         ) : (
+          <>
           <div className="studio-columns">
             <section className="studio-panel">
               <h2>Compte administrateur</h2>
@@ -32,6 +34,8 @@ export function AdminPage() {
               <p>La gestion des offres et de la facturation sera disponible après le raccordement au prestataire de paiement.</p>
             </section>
           </div>
+          <AdminMediaPanel />
+          </>
         )}
       </main>
     </div>

@@ -1,3 +1,4 @@
+pub mod admin;
 pub mod assistant;
 pub mod battles;
 pub mod billing;
