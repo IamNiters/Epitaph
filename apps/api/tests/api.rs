@@ -1731,3 +1731,82 @@ async fn organization_keys_are_managed_by_admins(db: PgPool) {
     assert_eq!(job.json()["billingScope"], "organization");
     assert_eq!(job.json()["creditsEstimated"], 6.0);
 }
+
+#[sqlx::test]
+async fn site_admin_sees_every_media(db: PgPool) {
+    let app = spawn_app(db.clone(), None, |_| {}).await;
+    let teacher = app.signup("a-teacher@example.com").await;
+    let ana = app.signup("a-ana@example.com").await;
+    let admin = app.signup("a-admin@example.com").await;
+    let class = class_with(&app, &teacher, &[&ana]).await;
+
+    let project = app.project(&ana, "Privé").await;
+    let media = id(&app.upload(&ana, &project, "image/png", PNG).await.json());
+    let content = format!("/api/v1/media/{media}/content");
+
+    // Not yet an administrator: no access.
+    assert_eq!(
+        app.get(&content, &admin).await.status,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        app.get("/api/v1/admin/media", &admin).await.status,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        app.get("/api/v1/admin/organizations", &ana).await.status,
+        StatusCode::FORBIDDEN
+    );
+
+    sqlx::query("UPDATE users SET role = 'admin' WHERE email = 'a-admin@example.com'")
+        .execute(&db)
+        .await
+        .unwrap();
+
+    // Private media is readable by the site administrator.
+    assert_eq!(app.get(&content, &admin).await.status, StatusCode::OK);
+
+    let all = app.get("/api/v1/admin/media", &admin).await;
+    assert_eq!(all.status, StatusCode::OK);
+    assert!(all
+        .json()
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|m| m["id"] == media.as_str()));
+
+    let by_class = app
+        .get(&format!("/api/v1/admin/media?classId={class}"), &admin)
+        .await
+        .json();
+    assert_eq!(by_class.as_array().unwrap().len(), 1);
+    assert_eq!(by_class[0]["ownerEmail"], "a-ana@example.com");
+
+    let orgs = app.get("/api/v1/admin/organizations", &admin).await.json();
+    let org = orgs
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|o| {
+            o["classes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|c| c["id"] == class.as_str())
+        })
+        .expect("class listed under its organization");
+    let by_org = app
+        .get(
+            &format!("/api/v1/admin/media?organizationId={}", id(org)),
+            &admin,
+        )
+        .await
+        .json();
+    assert_eq!(by_org.as_array().unwrap().len(), 1);
+
+    let videos = app
+        .get("/api/v1/admin/media?kind=video", &admin)
+        .await
+        .json();
+    assert!(videos.as_array().unwrap().is_empty());
+}
