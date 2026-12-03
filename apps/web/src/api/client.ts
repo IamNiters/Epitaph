@@ -63,7 +63,7 @@ export async function apiRequest<T>(path: string, init: RequestInit = {}): Promi
     res = await fetch(`${API_BASE}/api/v1${path}`, { ...init, headers, credentials: 'include' })
   } catch {
     throw Object.assign(
-      new Error("L'API locale n'est pas joignable. Vous pouvez tout de même utiliser l'atelier en mode local."),
+      new Error("Le serveur EPITAPH n'est pas joignable. Vérifiez votre connexion et réessayez."),
       { status: 0, code: 'network_error' },
     ) as ApiError
   }

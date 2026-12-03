@@ -11,7 +11,6 @@ interface AuthModalProps {
   initialRole?: UserRole
   onClose: () => void
   onSuccess: () => void
-  onContinueLocal: () => void
 }
 
 export function AuthModal({
@@ -20,7 +19,6 @@ export function AuthModal({
   initialRole = 'creator',
   onClose,
   onSuccess,
-  onContinueLocal,
 }: AuthModalProps) {
   const { signIn, signUp } = useAuth()
   const [mode, setMode] = useState<AuthMode>(initialMode)
@@ -294,16 +292,6 @@ export function AuthModal({
           </button>
         </form>
         )}
-
-        <div className="mt-5 border-t border-stone-100 dark:border-white/10 pt-4 text-center">
-          <button
-            type="button"
-            onClick={onContinueLocal}
-            className="text-xs font-medium text-stone-500 dark:text-stone-400 transition-colors hover:text-stone-900 dark:hover:text-white"
-          >
-            Ou ouvrir directement l’atelier en mode local →
-          </button>
-        </div>
       </div>
     </div>
   )

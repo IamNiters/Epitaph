@@ -6,7 +6,7 @@ interface WaitlistModalProps {
   open: boolean
   initialAudience?: WaitlistAudience
   onClose: () => void
-  onOpenWorkspace: () => void
+  onTryDemo: () => void
 }
 
 const AUDIENCE_LABELS: Record<WaitlistAudience, string> = {
@@ -21,7 +21,7 @@ export function WaitlistModal({
   open,
   initialAudience = 'creator',
   onClose,
-  onOpenWorkspace,
+  onTryDemo,
 }: WaitlistModalProps) {
   const [email, setEmail] = useState('')
   const [audience, setAudience] = useState<WaitlistAudience>(initialAudience)
@@ -99,10 +99,10 @@ export function WaitlistModal({
             </p>
             <button
               type="button"
-              onClick={onOpenWorkspace}
+              onClick={onTryDemo}
               className="btn-primary mt-6 flex items-center justify-center gap-2 rounded-full px-6 py-3 text-sm font-medium"
             >
-              Essayer l’atelier local
+              Essayer la démo GraphLabs
               <ArrowRight size={16} />
             </button>
           </div>
@@ -171,10 +171,10 @@ export function WaitlistModal({
             <div className="mt-5 border-t border-stone-100 dark:border-white/10 pt-4 text-center">
               <button
                 type="button"
-                onClick={onOpenWorkspace}
+                onClick={onTryDemo}
                 className="text-xs font-medium text-stone-500 dark:text-stone-400 transition-colors hover:text-stone-900 dark:hover:text-white"
               >
-                Ouvrir immédiatement l’atelier créatif →
+                Essayer la démo GraphLabs →
               </button>
             </div>
           </>

@@ -118,10 +118,6 @@ export function AulaApp() {
         initialRole="student"
         onClose={() => setAuthMode(null)}
         onSuccess={() => setAuthMode(null)}
-        onContinueLocal={() => {
-          setAuthMode(null)
-          navigate('/app')
-        }}
       />
     </div>
   )

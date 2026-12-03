@@ -753,10 +753,6 @@ export function LayerStudio() {
           setAuthOpen(false)
           afterAuth.current = null
         }}
-        onContinueLocal={() => {
-          setAuthOpen(false)
-          afterAuth.current = null
-        }}
         onSuccess={() => {
           setAuthOpen(false)
           const fn = afterAuth.current

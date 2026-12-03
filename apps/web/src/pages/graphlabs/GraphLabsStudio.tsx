@@ -128,10 +128,6 @@ export function GraphLabsStudio() {
         initialMode={authMode}
         onClose={() => setAuthOpen(false)}
         onSuccess={() => setAuthOpen(false)}
-        onContinueLocal={() => {
-          setAuthOpen(false)
-          navigate('/app')
-        }}
       />
     </div>
   )

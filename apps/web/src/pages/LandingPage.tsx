@@ -793,9 +793,11 @@ export function LandingPage() {
     }
   }, [])
 
-  function openWorkspace(promptText?: string) {
-    navigate('/app', {
-      state: promptText?.trim() ? { initialPrompt: promptText.trim() } : undefined,
+  /** Hero prompt: into the GraphLabs studio when signed in, its demo otherwise. */
+  function openGraphLabs(promptText?: string) {
+    const initialPrompt = promptText?.trim()
+    navigate(user ? '/apps/graphlabs/studio' : '/apps/graphlabs/studio?mode=demo', {
+      state: initialPrompt ? { initialPrompt } : undefined,
     })
   }
 
@@ -844,7 +846,7 @@ export function LandingPage() {
 
   function handleHeroPromptSubmit(event: FormEvent) {
     event.preventDefault()
-    openWorkspace(heroPrompt)
+    openGraphLabs(heroPrompt)
   }
 
   function openWaitlist(audience: WaitlistAudience) {
@@ -1515,7 +1517,7 @@ export function LandingPage() {
 
       {/* 11–14 / Testimonials, Pricing, Final CTA & Minimal Footer */}
       <LandingEndingSections
-        onOpenWorkspace={() => openWorkspace()}
+        onOpenWorkspace={startAccount}
         onOpenWaitlist={openWaitlist}
         onScrollToSection={scrollToSection}
       />
@@ -1529,19 +1531,15 @@ export function LandingPage() {
           setAuthModalOpen(false)
           navigate('/espace')
         }}
-        onContinueLocal={() => {
-          setAuthModalOpen(false)
-          openWorkspace()
-        }}
       />
 
       <WaitlistModal
         open={waitlistOpen}
         initialAudience={waitlistAudience}
         onClose={() => setWaitlistOpen(false)}
-        onOpenWorkspace={() => {
+        onTryDemo={() => {
           setWaitlistOpen(false)
-          openWorkspace()
+          openGraphLabs()
         }}
       />
     </div>
