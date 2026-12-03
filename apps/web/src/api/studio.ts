@@ -221,6 +221,9 @@ export const saveWorkflow = <G>(
     body: JSON.stringify(name ? { name, graph } : { graph }),
   })
 
+export const deleteWorkflow = (projectId: string, workflowId: string) =>
+  apiRequest<void>(`/projects/${projectId}/workflows/${workflowId}`, { method: 'DELETE' })
+
 // --- AI Studio Chat ------------------------------------------------------------
 
 export interface ChatMessage {

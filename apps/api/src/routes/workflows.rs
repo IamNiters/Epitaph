@@ -77,3 +77,12 @@ pub async fn update(
         .await?,
     ))
 }
+
+pub async fn delete(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path((project_id, workflow_id)): Path<(Uuid, Uuid)>,
+) -> AppResult<StatusCode> {
+    workflows::delete(&state.db, auth.id, project_id, workflow_id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}

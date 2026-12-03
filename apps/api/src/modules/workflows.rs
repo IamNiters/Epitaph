@@ -105,6 +105,24 @@ pub async fn update(
     .ok_or(AppError::NotFound)
 }
 
+pub async fn delete(db: &PgPool, owner: Uuid, project_id: Uuid, id: Uuid) -> AppResult<()> {
+    let deleted = sqlx::query(
+        "DELETE FROM workflows w
+         USING projects p
+         WHERE p.id = w.project_id AND p.id = $1 AND p.owner_id = $2 AND w.id = $3",
+    )
+    .bind(project_id)
+    .bind(owner)
+    .bind(id)
+    .execute(db)
+    .await?
+    .rows_affected();
+    if deleted == 0 {
+        return Err(AppError::NotFound);
+    }
+    Ok(())
+}
+
 pub fn validate_graph(graph: &Value) -> AppResult<()> {
     let nodes = graph["nodes"]
         .as_array()

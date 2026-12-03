@@ -1044,6 +1044,29 @@ async fn workflows_are_saved_per_project(db: PgPool) {
         .status,
         StatusCode::NOT_FOUND
     );
+
+    let wf_url = format!("{base}/{wf}");
+    assert_eq!(
+        app.call(Method::DELETE, &wf_url, Some(&eve), None)
+            .await
+            .status,
+        StatusCode::NOT_FOUND,
+        "another account cannot delete the workflow"
+    );
+    assert_eq!(
+        app.call(Method::DELETE, &wf_url, Some(&alice), None)
+            .await
+            .status,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(app.get(&wf_url, &alice).await.status, StatusCode::NOT_FOUND);
+    assert_eq!(app.get(&base, &alice).await.json(), json!([]));
+    assert_eq!(
+        app.call(Method::DELETE, &wf_url, Some(&alice), None)
+            .await
+            .status,
+        StatusCode::NOT_FOUND
+    );
 }
 
 // --- Layer studio documents ----------------------------------------------------
