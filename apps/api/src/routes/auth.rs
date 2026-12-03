@@ -6,7 +6,6 @@ use axum::{
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use uuid::Uuid;
 
 use crate::{
     auth::{clear_session_cookie, password, session_cookie, token, AuthUser},
@@ -290,21 +289,26 @@ pub async fn forgot_password(
 ) -> AppResult<(StatusCode, Json<serde_json::Value>)> {
     state.auth_limiter.check("password-forgot", ip)?;
     let email = validation::normalize_email(&body.email)?;
-    if let Some(user_id) = users::id_by_email(&state.db, &email).await? {
-        send_reset(&state, user_id, &email).await?;
-    }
-    Ok((
-        StatusCode::ACCEPTED,
-        Json(json!({ "status": "if an account exists, a reset link has been sent" })),
-    ))
-}
-
-async fn send_reset(state: &AppState, user_id: Uuid, email: &str) -> AppResult<()> {
-    let raw = token::generate();
-    password_resets::create(&state.db, user_id, &token::hash(&raw)).await?;
-    let link = format!("{}/reset-password?token={raw}", state.config.public_app_url);
-    state.mailer.send_password_reset(email, &link).await?;
-    Ok(())
+    let mailer = state.mailer.clone().ok_or_else(|| {
+        AppError::ServiceUnavailable("password reset email is unavailable".into())
+    })?;
+    // Keep database lookups and delivery latency out of the public response.
+    tokio::spawn(async move {
+        let result: AppResult<()> = async {
+            if let Some(user_id) = users::id_by_email(&state.db, &email).await? {
+                let raw = token::generate();
+                password_resets::create(&state.db, user_id, &token::hash(&raw)).await?;
+                let link = format!("{}/reset-password?token={raw}", state.config.public_app_url);
+                mailer.send_password_reset(&email, &link).await?;
+            }
+            Ok(())
+        }
+        .await;
+        if let Err(error) = result {
+            tracing::error!(%error, "password reset email could not be sent");
+        }
+    });
+    Ok((StatusCode::ACCEPTED, Json(json!({ "status": "accepted" }))))
 }
 
 #[derive(Deserialize)]
@@ -322,12 +326,14 @@ pub async fn reset_password(
 ) -> AppResult<StatusCode> {
     state.auth_limiter.check("password-reset", ip)?;
     validation::password(&body.new_password)?;
-    let user_id = password_resets::consume(&state.db, &token::hash(body.token.trim()))
+    let mut tx = state.db.begin().await?;
+    let user_id = password_resets::consume(&mut tx, &token::hash(body.token.trim()))
         .await?
         .ok_or_else(|| AppError::Validation("invalid or expired reset token".into()))?;
     let hash = password::hash_async(body.new_password).await?;
-    users::set_password(&state.db, user_id, &hash).await?;
-    sessions::delete_all_for_user(&state.db, user_id, None).await?;
+    users::set_password(&mut *tx, user_id, &hash).await?;
+    sessions::delete_all_for_user(&mut *tx, user_id, None).await?;
+    tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

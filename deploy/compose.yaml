@@ -56,6 +56,8 @@ services:
       APP_ENV: production
       DATABASE_URL: postgres://epitaph:${POSTGRES_PASSWORD}@postgres:5432/epitaph
       PUBLIC_APP_URL: https://${DOMAIN:?set DOMAIN in deploy/.env}
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      PASSWORD_RESET_FROM: ${PASSWORD_RESET_FROM:-}
       CORS_ALLOWED_ORIGINS: https://${DOMAIN}
       TRUST_PROXY: "true"
       SESSION_TTL_HOURS: ${SESSION_TTL_HOURS:-336}

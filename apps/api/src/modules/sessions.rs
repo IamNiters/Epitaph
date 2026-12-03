@@ -59,7 +59,11 @@ pub async fn delete(db: &PgPool, id: Uuid) -> AppResult<()> {
 }
 
 /// Signs the user out everywhere, optionally keeping the current session.
-pub async fn delete_all_for_user(db: &PgPool, user_id: Uuid, keep: Option<Uuid>) -> AppResult<()> {
+pub async fn delete_all_for_user<'e>(
+    db: impl sqlx::PgExecutor<'e>,
+    user_id: Uuid,
+    keep: Option<Uuid>,
+) -> AppResult<()> {
     sqlx::query("DELETE FROM sessions WHERE user_id = $1 AND ($2::uuid IS NULL OR id <> $2)")
         .bind(user_id)
         .bind(keep)

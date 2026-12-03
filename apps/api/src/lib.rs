@@ -20,7 +20,7 @@ use crate::{
         ai::GenerationProvider,
         kie::KieProvider,
         llm::{AnthropicModel, LanguageModel},
-        mailer::{LogMailer, Mailer},
+        mailer::{LogMailer, Mailer, ResendMailer},
         storage::Storage,
     },
     config::{AppEnv, Config},
@@ -84,11 +84,15 @@ pub async fn build_state(
             None
         }
     };
-    let mailer = mailer.unwrap_or_else(|| {
-        Arc::new(LogMailer {
-            reveal_links: config.app_env == AppEnv::Development,
-        })
-    });
+    let mailer: Option<Arc<dyn Mailer>> = match (mailer, &config.resend) {
+        (Some(mailer), _) => Some(mailer),
+        (None, Some(resend)) => Some(Arc::new(ResendMailer::new(resend.clone())?)),
+        (None, None) if config.app_env == AppEnv::Development => Some(Arc::new(LogMailer)),
+        (None, None) => {
+            tracing::warn!("Password reset email unavailable: Resend is not configured");
+            None
+        }
+    };
 
     Ok(AppState {
         auth_limiter: Arc::new(RateLimiter::per_minute(config.auth_rate_limit_per_minute)),

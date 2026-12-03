@@ -309,6 +309,8 @@ Le dossier [`deploy/`](deploy/) contient la pile de production pour un serveur u
 
 Sur le serveur (une fois) : installer Docker (`docker.io`, `docker-compose-v2`, `docker-buildx`), créer `/opt/epitaph` appartenant à l’utilisateur de déploiement, faire pointer le domaine vers son IP, puis créer `/opt/epitaph/.env` à partir de [`deploy/.env.example`](deploy/.env.example) avec des secrets générés par `openssl rand -hex 32`.
 
+Pour activer « Mot de passe oublié ? » en production, vérifier le domaine d’envoi dans Resend, puis renseigner `RESEND_API_KEY` et `PASSWORD_RESET_FROM` dans `/opt/epitaph/.env`. Utiliser un expéditeur du domaine vérifié, par exemple `Epitaph <no-reply@epitaph.fr>`. Le prochain déploiement prend en compte ces variables.
+
 Depuis un poste de développement (Git Bash), chaque mise en production :
 
 ```bash
@@ -342,7 +344,6 @@ Ces sauvegardes restent sur le même serveur : il faut encore les copier ailleur
 
 **Avant une première mise en ligne**
 
-- Brancher un vrai service d’e-mail : aujourd’hui, le lien de réinitialisation est seulement écrit dans les logs, et uniquement en développement.
 - Permettre d’attribuer le rôle administrateur : la page `/admin` et le lien vers le système de design existent, mais aucun compte ne peut devenir administrateur.
 - Copie des sauvegardes hors du serveur (Backup Storage OVH ou autre stockage), supervision et alertes.
 - Limitation de débit partagée (Redis) si l’API tourne sur plusieurs instances.

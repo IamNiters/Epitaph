@@ -17,7 +17,7 @@ pub struct AppState {
     pub storage: Arc<Storage>,
     pub ai: Arc<dyn GenerationProvider>,
     pub kie_market: Arc<KieMarket>,
-    pub mailer: Arc<dyn Mailer>,
+    pub mailer: Option<Arc<dyn Mailer>>,
     pub auth_limiter: Arc<RateLimiter>,
     /// Prompt assistant and Battle Prompt scoring; `None` disables them (503).
     pub llm: Option<Arc<dyn LanguageModel>>,

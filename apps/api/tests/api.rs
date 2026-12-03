@@ -35,13 +35,15 @@ const PNG: &[u8] = &[
 
 #[derive(Default)]
 struct CaptureMailer {
-    last_link: Mutex<Option<String>>,
+    last_message: Mutex<Option<(String, String)>>,
+    delivered: tokio::sync::Notify,
 }
 
 #[async_trait]
 impl Mailer for CaptureMailer {
-    async fn send_password_reset(&self, _to: &str, link: &str) -> anyhow::Result<()> {
-        *self.last_link.lock().unwrap() = Some(link.to_owned());
+    async fn send_password_reset(&self, to: &str, link: &str) -> anyhow::Result<()> {
+        *self.last_message.lock().unwrap() = Some((to.to_owned(), link.to_owned()));
+        self.delivered.notify_one();
         Ok(())
     }
 }
@@ -366,14 +368,16 @@ async fn password_change_and_reset_revoke_sessions(db: PgPool) {
             )
             .await;
         assert_eq!(res.status, StatusCode::ACCEPTED);
+        assert_eq!(res.json(), json!({"status": "accepted"}));
     }
-    let link = app
-        .mailer
-        .last_link
-        .lock()
-        .unwrap()
-        .clone()
-        .expect("reset link sent");
+    tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        app.mailer.delivered.notified(),
+    )
+    .await
+    .expect("reset email was sent");
+    let (to, link) = app.mailer.last_message.lock().unwrap().take().unwrap();
+    assert_eq!(to, "bob@example.com");
     assert!(link.starts_with("http://127.0.0.1:5173/reset-password?token="));
     let token = link.split("token=").nth(1).unwrap().to_owned();
 

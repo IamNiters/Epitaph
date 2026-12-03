@@ -117,7 +117,11 @@ pub async fn password_hash(db: &PgPool, id: Uuid) -> AppResult<String> {
         .ok_or(AppError::Unauthorized)
 }
 
-pub async fn set_password(db: &PgPool, id: Uuid, password_hash: &str) -> AppResult<()> {
+pub async fn set_password<'e>(
+    db: impl sqlx::PgExecutor<'e>,
+    id: Uuid,
+    password_hash: &str,
+) -> AppResult<()> {
     sqlx::query("UPDATE users SET password_hash = $2, updated_at = now() WHERE id = $1")
         .bind(id)
         .bind(password_hash)
