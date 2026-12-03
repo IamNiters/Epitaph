@@ -28,16 +28,18 @@ pub struct Workflow {
     graph: Value,
 }
 
-pub async fn list(db: &PgPool, owner: Uuid, project_id: Uuid) -> AppResult<Vec<WorkflowSummary>> {
-    projects::ensure_owned(db, owner, project_id).await?;
-    Ok(sqlx::query_as(
+/// Workflows of a project the caller can read (owner or supervisor).
+pub async fn list(db: &PgPool, user: Uuid, project_id: Uuid) -> AppResult<Vec<WorkflowSummary>> {
+    projects::ensure_readable(db, user, project_id).await?;
+    Ok(sqlx::query_as(&format!(
         "SELECT w.id, w.project_id, w.name, w.created_at, w.updated_at
          FROM workflows w JOIN projects p ON p.id = w.project_id
-         WHERE w.project_id = $1 AND p.owner_id = $2
+         WHERE w.project_id = $1 AND {}
          ORDER BY w.updated_at DESC, w.id",
-    )
+        projects::can_read(2)
+    ))
     .bind(project_id)
-    .bind(owner)
+    .bind(user)
     .fetch_all(db)
     .await?)
 }
@@ -66,37 +68,56 @@ pub async fn create(
     .ok_or(AppError::NotFound)
 }
 
-pub async fn find(db: &PgPool, owner: Uuid, project_id: Uuid, id: Uuid) -> AppResult<Workflow> {
-    sqlx::query_as(
+/// Readable by the owner and by supervisors (see `supervision`).
+pub async fn find(db: &PgPool, user: Uuid, project_id: Uuid, id: Uuid) -> AppResult<Workflow> {
+    sqlx::query_as(&format!(
         "SELECT w.id, w.project_id, w.name, w.graph, w.created_at, w.updated_at
          FROM workflows w JOIN projects p ON p.id = w.project_id
-         WHERE w.project_id = $1 AND p.owner_id = $2 AND w.id = $3",
-    )
+         WHERE w.project_id = $1 AND {} AND w.id = $3",
+        projects::can_read(2)
+    ))
     .bind(project_id)
-    .bind(owner)
+    .bind(user)
     .bind(id)
     .fetch_optional(db)
     .await?
     .ok_or(AppError::NotFound)
 }
 
+/// Owner of a workflow the caller can read (owner or supervisor).
+pub async fn owner_of(db: &PgPool, user: Uuid, id: Uuid) -> AppResult<Uuid> {
+    sqlx::query_scalar(&format!(
+        "SELECT p.owner_id FROM workflows w JOIN projects p ON p.id = w.project_id
+         WHERE w.id = $1 AND {}",
+        projects::can_read(2)
+    ))
+    .bind(id)
+    .bind(user)
+    .fetch_optional(db)
+    .await?
+    .ok_or(AppError::NotFound)
+}
+
+/// The owner, or a supervisor helping them live, saves the graph.
 pub async fn update(
     db: &PgPool,
-    owner: Uuid,
+    user: Uuid,
     project_id: Uuid,
     id: Uuid,
     name: Option<&str>,
     graph: &Value,
 ) -> AppResult<Workflow> {
-    sqlx::query_as(
+    sqlx::query_as(&format!(
         "UPDATE workflows w
          SET name = COALESCE($4, w.name), graph = $5, updated_at = clock_timestamp()
          FROM projects p
-         WHERE p.id = w.project_id AND p.id = $1 AND p.owner_id = $2 AND w.id = $3
+         WHERE p.id = w.project_id AND p.id = $1 AND w.id = $3
+           AND (p.owner_id = $2 OR {})
          RETURNING w.id, w.project_id, w.name, w.graph, w.created_at, w.updated_at",
-    )
+        super::supervision::supervises_sql(2, "p.owner_id")
+    ))
     .bind(project_id)
-    .bind(owner)
+    .bind(user)
     .bind(id)
     .bind(name)
     .bind(graph)

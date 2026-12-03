@@ -9,8 +9,10 @@ mod documents;
 mod education;
 mod generations;
 mod health;
+mod live;
 mod media;
 mod projects;
+mod supervision;
 mod waitlist;
 mod workflows;
 
@@ -218,6 +220,9 @@ pub fn router(state: AppState) -> Router {
             get(education::list_submissions),
         )
         .route("/submissions/{id}", axum::routing::patch(education::review))
+        // Supervision (teachers, site administrators) and live workflows
+        .route("/supervision/users/{id}", get(supervision::workspace))
+        .route("/live/workflows/{id}", get(live::workflow))
         // Site administration
         .route("/admin/organizations", get(admin::organizations))
         .route("/admin/media", get(admin::media))

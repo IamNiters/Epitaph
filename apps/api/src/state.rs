@@ -5,7 +5,7 @@ use sqlx::PgPool;
 use crate::{
     adapters::{ai::GenerationProvider, llm::LanguageModel, mailer::Mailer, storage::Storage},
     config::Config,
-    modules::kie_market::KieMarket,
+    modules::{kie_market::KieMarket, live::LiveHub},
     rate_limit::RateLimiter,
     secrets::SecretBox,
 };
@@ -24,6 +24,8 @@ pub struct AppState {
     pub llm_limiter: Arc<RateLimiter>,
     /// Encrypts provider keys at rest; `None` when `SECRETS_KEY` is unset.
     pub secrets: Option<SecretBox>,
+    /// Live workflow rooms (presence, cursors, graph patches).
+    pub live: Arc<LiveHub>,
     /// Used by the worker to download generation results.
     pub http: reqwest::Client,
 }

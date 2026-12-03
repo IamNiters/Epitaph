@@ -23,14 +23,17 @@ const SELECT: &str = "SELECT p.id, p.owner_id, p.name, p.description,
     FROM projects p";
 
 /// SQL predicate: user `$n` may read project `p` — they own it, or they
-/// teach a class where it was submitted for an assignment.
+/// teach a class where it was submitted for an assignment, or they
+/// supervise its owner (see `supervision`).
 pub fn can_read(param: u8) -> String {
     format!(
         "(p.owner_id = ${param} OR EXISTS (
             SELECT 1 FROM submissions s
             JOIN assignments a ON a.id = s.assignment_id
             JOIN class_members cm ON cm.class_id = a.class_id
-            WHERE s.project_id = p.id AND cm.user_id = ${param} AND cm.role = 'teacher'))"
+            WHERE s.project_id = p.id AND cm.user_id = ${param} AND cm.role = 'teacher')
+         OR {})",
+        super::supervision::supervises_sql(param, "p.owner_id")
     )
 }
 

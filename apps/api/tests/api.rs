@@ -1913,3 +1913,109 @@ async fn input_images_are_sent_as_signed_temporary_links(db: PgPool) {
         StatusCode::NOT_FOUND
     );
 }
+
+#[sqlx::test]
+async fn teachers_supervise_their_students_workspaces(db: PgPool) {
+    let app = spawn_app(db.clone(), None, |_| {}).await;
+    let teacher = app.signup("s-teacher@example.com").await;
+    let ana = app.signup("s-ana@example.com").await;
+    let ben = app.signup("s-ben@example.com").await;
+    let stranger = app.signup("s-stranger@example.com").await;
+    let admin = app.signup("s-admin@example.com").await;
+    sqlx::query("UPDATE users SET role = 'admin' WHERE email = 's-admin@example.com'")
+        .execute(&db)
+        .await
+        .unwrap();
+    let class = class_with(&app, &teacher, &[&ana, &ben]).await;
+    let ana_id = app.get("/api/v1/auth/me", &ana).await.json()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    // Ana's gallery and media stay private (the default).
+    let project = app.project(&ana, "Affiches").await;
+    let media = id(&app.upload(&ana, &project, "image/png", PNG).await.json());
+    let graph = json!({"nodes": [], "edges": [], "viewport": {"x": 0, "y": 0, "zoom": 1}});
+    let wf = id(&app
+        .post(
+            &format!("/api/v1/projects/{project}/workflows"),
+            &ana,
+            json!({"name": "Pipeline", "graph": graph}),
+        )
+        .await
+        .json());
+
+    // Classmates only see public items; teachers and site admins see everything.
+    let gallery = |cookie: String| {
+        let app = &app;
+        let class = class.clone();
+        async move {
+            app.get(&format!("/api/v1/classes/{class}/gallery"), &cookie)
+                .await
+                .json()
+        }
+    };
+    let ana_items = |g: &Value| {
+        g.as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["userId"] == ana_id.as_str())
+            .unwrap()["media"]
+            .as_array()
+            .unwrap()
+            .len()
+    };
+    assert_eq!(ana_items(&gallery(ben.clone()).await), 0);
+    assert_eq!(ana_items(&gallery(teacher.clone()).await), 1);
+    assert_eq!(ana_items(&gallery(admin.clone()).await), 1);
+    assert_eq!(
+        app.get(&format!("/api/v1/classes/{class}/gallery"), &stranger)
+            .await
+            .status,
+        StatusCode::NOT_FOUND
+    );
+
+    // Workspace: projects, media, workflows.
+    let workspace = format!("/api/v1/supervision/users/{ana_id}");
+    for (cookie, expected) in [
+        (&teacher, StatusCode::OK),
+        (&admin, StatusCode::OK),
+        (&ben, StatusCode::NOT_FOUND),
+        (&stranger, StatusCode::NOT_FOUND),
+    ] {
+        assert_eq!(app.get(&workspace, cookie).await.status, expected);
+    }
+    let ws = app.get(&workspace, &teacher).await.json();
+    assert_eq!(ws["user"]["galleryPublic"], false);
+    assert_eq!(ws["projects"][0]["id"], project.as_str());
+    assert_eq!(ws["media"][0]["id"], media.as_str());
+
+    let wf_path = format!("/api/v1/projects/{project}/workflows/{wf}");
+    assert_eq!(app.get(&wf_path, &teacher).await.status, StatusCode::OK);
+    assert_eq!(app.get(&wf_path, &ben).await.status, StatusCode::NOT_FOUND);
+    assert_eq!(
+        app.get(&format!("/api/v1/media/{media}/content"), &teacher)
+            .await
+            .status,
+        StatusCode::OK
+    );
+
+    // A teacher helping live can save the graph; a classmate cannot.
+    let moved = json!({
+        "graph": {"nodes": [{"id": "p", "type": "prompt", "data": {"text": "aide"}}],
+                  "edges": [], "viewport": {"x": 0, "y": 0, "zoom": 1}}
+    });
+    for (cookie, expected) in [(&teacher, StatusCode::OK), (&ben, StatusCode::NOT_FOUND)] {
+        let res = app
+            .call(Method::PATCH, &wf_path, Some(cookie), Some(moved.clone()))
+            .await;
+        assert_eq!(res.status, expected);
+    }
+    // Deleting stays the owner's call.
+    assert_eq!(
+        app.call(Method::DELETE, &wf_path, Some(&teacher), None)
+            .await
+            .status,
+        StatusCode::NOT_FOUND
+    );
+}

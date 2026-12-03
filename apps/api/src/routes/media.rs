@@ -12,7 +12,7 @@ use crate::{
     auth::AuthUser,
     error::{AppError, AppResult},
     extract::{Json, Path},
-    modules::{education, media, media_links, projects},
+    modules::{admin, education, media, media_links, projects},
     state::AppState,
 };
 
@@ -24,15 +24,23 @@ pub async fn list_mine(
     Ok(Json(media::list_for_owner(&state.db, auth.id).await?))
 }
 
-/// `GET /api/v1/classes/{id}/gallery` — classmates and their public galleries.
+/// `GET /api/v1/classes/{id}/gallery` — classmates and their public
+/// galleries. Teachers of the class and site administrators see every item.
 pub async fn class_gallery(
     State(state): State<AppState>,
     auth: AuthUser,
     Path(class_id): Path<Uuid>,
 ) -> AppResult<Json<Vec<media::ClassmateGallery>>> {
-    education::require_class_member(&state.db, class_id, auth.id).await?;
+    let everything = match education::class_role(&state.db, class_id, auth.id).await? {
+        Some(role) => role == "teacher" || admin::is_site_admin(&state.db, auth.id).await?,
+        None if admin::is_site_admin(&state.db, auth.id).await? => {
+            education::require_class_exists(&state.db, class_id).await?;
+            true
+        }
+        None => return Err(AppError::NotFound),
+    };
     Ok(Json(
-        media::list_class_galleries(&state.db, class_id).await?,
+        media::list_class_galleries(&state.db, class_id, everything).await?,
     ))
 }
 
