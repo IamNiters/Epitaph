@@ -2,6 +2,7 @@ import { Component, lazy, Suspense, useId, useLayoutEffect, useRef, useState, ty
 import { ArrowLeft, ArrowRight, Code2, Copy, Maximize, Minimize, Plus, RotateCcw, Trash2 } from 'lucide-react'
 import type { CodeInputProps } from './AulaMonaco'
 import { codeLanguages, newCodeFile, type CodeFile, type LessonCodeBlock } from './codeBlockData'
+import { LessonRustRunner } from './LessonRustRunner'
 import { useCodeDraft } from './useCodeDraft'
 import { Button, Field, Loading, Select } from './ui'
 
@@ -138,6 +139,7 @@ export function LessonCodeView({ block, storageKey, preview }: { block: LessonCo
   const active = available.find(file => file.id === draft.activeFileId) ?? available[0]
   const edited = editable ? draft.edited.find(file => file.id === active.id) : undefined
   const file = edited ? { ...active, content: edited.content } : active
+  const rustFile = block.files.find(item => item.language === 'rust' || /\.rs$/i.test(item.name.trim()))
 
   useLayoutEffect(() => {
     const dialog = panel.current
@@ -214,6 +216,9 @@ export function LessonCodeView({ block, storageKey, preview }: { block: LessonCo
           aria-labelledby={available.length > 1 ? `${editorId}-${active.id}` : undefined}>
           <CodeEditor file={file} readOnly={!editable} onChange={editFile} />
         </div>
+        {rustFile && (block.files.length === 1 && active.id === rustFile.id
+          ? <LessonRustRunner filename={file.name} code={file.content} />
+          : block.files.length > 1 && <p className="aula-code-note">L’exécution intégrée de Rust est disponible pour les exercices à un seul fichier.</p>)}
       </div>
     </div>
     <footer className="aula-code-footer">
