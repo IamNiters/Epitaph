@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type PointerEvent } from 'react'
-import { Download, Redo2, Sparkles, Undo2, Upload } from 'lucide-react'
-import { acceptsRegion, createAnnotation, fieldsFor, MAX_ANNOTATIONS, operations, parseDocument, serializeDocument,
+import { Download, GitBranchPlus, Loader2, Redo2, Sparkles, Undo2, Upload } from 'lucide-react'
+import { acceptsRegion, createAnnotation, fieldsFor, MAX_ANNOTATIONS, operations, parseDocument, serializeDocument, validateDocument,
   type Annotation, type Operation, type Point, type Region, type VRLDocument } from './core'
 import { compileDocument, unsupportedReason } from './compiler'
 import { renderLocal } from './local'
@@ -8,6 +8,8 @@ import { downloadJson, encodePng, readPixels } from './browser'
 import { loadDocument, saveDocument } from './storage'
 import { Glyph } from './glyphs'
 import { Overlay } from './Overlay'
+import { Viewport } from './Viewport'
+import { renderMarked } from './annotate'
 
 const globalRegion: Region = { kind: 'global' }
 const kinds = [['global', 'Image entière'], ['rect', 'Rectangle'], ['ellipse', 'Ellipse'], ['polygon', 'Polygone']] as const
@@ -27,9 +29,13 @@ type Props = {
   storageKey: string
   onSave: (png: File, manifest: Preview['manifest']) => Promise<void>
   onDocumentChange: () => void
+  /** Full-page layout: the image fills the space in a pan & zoom canvas. */
+  fullscreen?: boolean
+  /** Turns the instructions into a new generation (marked reference image + prompt). */
+  onCreateGeneration?: (doc: VRLDocument, marked: File) => Promise<void>
 }
 
-export function Editor({ sourceUrl, assetId, name, storageKey, onSave, onDocumentChange }: Props) {
+export function Editor({ sourceUrl, assetId, name, storageKey, onSave, onDocumentChange, fullscreen = false, onCreateGeneration }: Props) {
   const img = useRef<HTMLImageElement>(null)
   const file = useRef<HTMLInputElement>(null)
   const controller = useRef<AbortController | null>(null)
@@ -45,7 +51,9 @@ export function Editor({ sourceUrl, assetId, name, storageKey, onSave, onDocumen
   const [draft, setDraft] = useState<Region>()
   const [polygon, setPolygon] = useState<Point[]>([])
   const [hidden, setHidden] = useState<Set<string>>(new Set())
-  const [zoom, setZoom] = useState(1)
+  const [natural, setNatural] = useState<{ width: number; height: number }>()
+  const [creating, setCreating] = useState(false)
+  const [created, setCreated] = useState(false)
   const [start, setStart] = useState<Point>()
   const [replaceRegion, setReplaceRegion] = useState(false)
   const [preview, setPreview] = useState<Preview>()
@@ -57,12 +65,13 @@ export function Editor({ sourceUrl, assetId, name, storageKey, onSave, onDocumen
   const [cropConfirmed, setCropConfirmed] = useState(false)
   const [imported, setImported] = useState<VRLDocument>()
   const active = doc?.annotations.find((a) => a.id === selected)
-  const busy = progress !== undefined || saving
+  const busy = progress !== undefined || saving || creating
 
   useEffect(() => () => { controller.current?.abort() }, [])
   useEffect(() => () => { if (preview) URL.revokeObjectURL(preview.url) }, [preview])
 
   function ready(image: HTMLImageElement) {
+    setNatural({ width: image.naturalWidth, height: image.naturalHeight })
     if (doc) return
     const source = { assetId, width: image.naturalWidth, height: image.naturalHeight }
     try {
@@ -82,6 +91,7 @@ export function Editor({ sourceUrl, assetId, name, storageKey, onSave, onDocumen
 
   function store(next: VRLDocument) {
     setDoc(next)
+    setCreated(false)
     setPreview(undefined)
     setAccepted(false)
     setCropConfirmed(false)
@@ -223,6 +233,19 @@ export function Editor({ sourceUrl, assetId, name, storageKey, onSave, onDocumen
     finally { uploadPending.current = false; setSaving(false) }
   }
 
+  async function createGeneration() {
+    if (!doc || !img.current || !onCreateGeneration || creating) return
+    setCreating(true)
+    setError('')
+    try {
+      const png = await renderMarked(img.current, doc)
+      const filename = name.replace(/\.[^.]+$/, '').slice(0, 100) + '-vrl-marques.png'
+      await onCreateGeneration(doc, new File([png], filename, { type: 'image/png' }))
+      setCreated(true)
+    } catch (e) { setError(message(e)) }
+    finally { setCreating(false) }
+  }
+
   async function importFile(selectedFile?: File) {
     if (!selectedFile || !doc) return
     setError('')
@@ -238,8 +261,23 @@ export function Editor({ sourceUrl, assetId, name, storageKey, onSave, onDocumen
     } catch (e) { setError(message(e)) }
   }
 
+  const previewPanel = preview ? (
+    <section className="space-y-2" aria-label="Comparaison avant après">
+        <div className="grid grid-cols-2 gap-2">
+          {[['Avant', sourceUrl], ['Après', preview.url]].map(([label, url]) => <figure key={label} className="min-w-0">
+            <figcaption className="text-sm font-semibold">{label}</figcaption>
+            <img className={(fullscreen ? 'max-h-[60dvh]' : 'max-h-[45vh]') + ' w-full rounded-lg bg-stone-950 object-contain'} src={url} alt={label} />
+          </figure>)}
+        </div>
+        {preview.manifest.warnings.filter((warning) => !warnings.includes(warning)).map((warning) =>
+          <p key={warning} className="text-xs text-amber-700 dark:text-amber-300">{warning}</p>)}
+        <button type="button" className={button} disabled={saving || accepted} onClick={() => void accept()}>{accepted ? 'Version ajoutée aux sorties' : saving ? 'Enregistrement…' : 'Accepter comme nouvelle version'}</button>
+        <button type="button" className={button} disabled={saving} onClick={() => setPreview(undefined)}>{accepted ? 'Fermer l’aperçu' : 'Rejeter'}</button>
+      </section>
+  ) : null
+
   return (
-    <section className="flex flex-col gap-3" onKeyDown={(event) => {
+    <section className={'flex flex-col gap-3' + (fullscreen ? ' h-full min-h-0' : '')} onKeyDown={(event) => {
       if (busy || (event.target as HTMLElement).closest('input,textarea,select,[contenteditable]')) return
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') {
         event.preventDefault()
@@ -271,8 +309,10 @@ export function Editor({ sourceUrl, assetId, name, storageKey, onSave, onDocumen
         <button type="button" className={button} onClick={() => { commit(imported.annotations); setImported(undefined) }}>Associer</button>
         <button type="button" className={button} onClick={() => setImported(undefined)}>Annuler</button>
       </div>}
-      <fieldset disabled={busy || !doc} className="grid min-w-0 items-start gap-3 lg:grid-cols-[11rem_minmax(0,1fr)_15rem]">
-        <div className="grid gap-2 sm:grid-cols-3 lg:grid-cols-1">
+      <fieldset disabled={busy || !doc} className={'grid min-w-0 gap-3 ' + (fullscreen
+        ? 'min-h-0 flex-1 items-stretch lg:grid-cols-[11rem_minmax(0,1fr)_17rem]'
+        : 'items-start lg:grid-cols-[11rem_minmax(0,1fr)_15rem]')}>
+        <div className={'grid content-start gap-2 sm:grid-cols-3 lg:grid-cols-1' + (fullscreen ? ' min-h-0 overflow-y-auto pr-1' : '')}>
           {[...operationsByGroup].map(([group, list]) => (
             <div key={group}>
               <p className="mb-1 text-[11px] font-semibold text-stone-500 dark:text-stone-400">{group}</p>
@@ -287,20 +327,20 @@ export function Editor({ sourceUrl, assetId, name, storageKey, onSave, onDocumen
             </div>
           ))}
         </div>
-        <div className="min-w-0 space-y-2">
+        <div className={'min-w-0 ' + (fullscreen ? 'flex min-h-0 flex-col gap-2' : 'space-y-2')}>
           <div className="flex flex-wrap items-center gap-2">
             <label className="text-xs">Sélection <select className={field} value={kind} onChange={(e) => {
               const next = e.target.value as typeof kind
               setKind(next); setRegion(undefined); setPolygon([])
               if (next === 'global') finish(globalRegion)
             }}>{kinds.map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label>
-            <label className="text-xs">Zoom <input type="range" min="1" max="3" step="0.25" value={zoom} onChange={(e) => setZoom(+e.target.value)} className="w-16 align-middle" /></label>
             {kind === 'polygon' && <button type="button" className={button} disabled={polygon.length < 3}
               onClick={() => { finish({ kind: 'polygon', points: polygon }); setPolygon([]) }}>Fermer le polygone</button>}
             {(tool || replaceRegion) && <span className="text-xs text-violet-700 dark:text-violet-300">{tool ? operations[tool].fr : 'Nouvelle région'} · tracez la zone</span>}
           </div>
-          <div className="max-h-[55vh] overflow-auto rounded-xl bg-stone-950">
-            <div className="relative mx-auto cursor-crosshair touch-none select-none" style={{ width: zoom * 100 + '%' }}
+          {preview && fullscreen ? <div className="min-h-0 flex-1 overflow-auto">{previewPanel}</div> : <div className={fullscreen ? 'min-h-0 flex-1' : 'h-[55vh]'}>
+          <Viewport size={natural} src={sourceUrl}>
+            <div className="relative size-full cursor-crosshair touch-none select-none"
               aria-label="Surface de sélection de l’image"
               onPointerDown={(e) => {
                 if (!doc || busy || e.button !== 0 || kind === 'global') return
@@ -322,13 +362,14 @@ export function Editor({ sourceUrl, assetId, name, storageKey, onSave, onDocumen
               <Overlay annotations={doc?.annotations ?? []} selected={selected} hidden={hidden}
                 draft={draft ?? (polygon.length ? { kind: 'polygon', points: polygon } : region)} />
             </div>
-          </div>
+          </Viewport>
+          </div>}
           <p className="text-xs text-stone-500 dark:text-stone-400">Tracez une zone puis choisissez un glyphe, ou choisissez le glyphe d’abord.</p>
         </div>
-        <div className="min-w-0 space-y-2">
+        <div className={'min-w-0 space-y-2' + (fullscreen ? ' min-h-0 overflow-y-auto pr-1' : '')}>
           <h3 className="text-sm font-semibold">Instructions VRL</h3>
           {!doc?.annotations.length && <p className="text-xs text-stone-500">Aucune instruction.</p>}
-          <ol className="max-h-44 space-y-1 overflow-auto">
+          <ol className={'space-y-1 overflow-auto' + (fullscreen ? ' max-h-[40dvh]' : ' max-h-44')}>
             {doc?.annotations.map((a, index) => (
               <li key={a.id} className="flex flex-wrap items-center gap-1 rounded-lg border border-stone-200 p-1 dark:border-white/10">
                 <button type="button" className="inline-flex min-w-0 flex-1 items-center gap-1 rounded text-left text-xs aria-pressed:bg-violet-500/15"
@@ -389,23 +430,20 @@ export function Editor({ sourceUrl, assetId, name, storageKey, onSave, onDocumen
         <button type="button" className="btn-primary inline-flex items-center gap-2 rounded-lg px-3 py-2 text-sm disabled:opacity-40"
           disabled={busy || !!validation || !doc?.annotations.some((a) => a.enabled && a.op !== 'preserve') || (cropNeedsConfirmation && !cropConfirmed)}
           onClick={() => void render()}><Sparkles size={16} /> Retouche IA</button>
+        {onCreateGeneration && <button type="button"
+          className="btn-secondary inline-flex items-center gap-2 rounded-lg px-3 py-2 text-sm disabled:opacity-40"
+          title="Ajoute au workflow l’image d’origine, l’image annotée et un prompt qui décrit vos instructions, reliés à un nouveau nœud de génération."
+          // Generative models handle what the local renderer cannot (e.g. removal): only structure matters.
+          disabled={busy || !doc || validateDocument(doc).length > 0 || !doc.annotations.some((a) => a.enabled)}
+          onClick={() => void createGeneration()}>
+          {creating ? <Loader2 size={16} className="animate-spin" /> : <GitBranchPlus size={16} />}
+          {created ? 'Nœud créé dans le workflow' : 'Générer depuis ces annotations'}</button>}
         {progress !== undefined && <>
           <progress aria-label="Progression du rendu local" value={progress} max={1} />
           <button type="button" className={button} onClick={() => controller.current?.abort()}>Annuler le rendu</button>
         </>}
       </div>
-      {preview && <section className="space-y-2" aria-label="Comparaison avant après">
-        <div className="grid grid-cols-2 gap-2">
-          {[['Avant', sourceUrl], ['Après', preview.url]].map(([label, url]) => <figure key={label} className="min-w-0">
-            <figcaption className="text-sm font-semibold">{label}</figcaption>
-            <img className="max-h-[45vh] w-full rounded-lg bg-stone-950 object-contain" src={url} alt={label} />
-          </figure>)}
-        </div>
-        {preview.manifest.warnings.filter((warning) => !warnings.includes(warning)).map((warning) =>
-          <p key={warning} className="text-xs text-amber-700 dark:text-amber-300">{warning}</p>)}
-        <button type="button" className={button} disabled={saving || accepted} onClick={() => void accept()}>{accepted ? 'Version ajoutée aux sorties' : saving ? 'Enregistrement…' : 'Accepter comme nouvelle version'}</button>
-        <button type="button" className={button} disabled={saving} onClick={() => setPreview(undefined)}>{accepted ? 'Fermer l’aperçu' : 'Rejeter'}</button>
-      </section>}
+      {!fullscreen && previewPanel}
     </section>
   )
 }

@@ -3,6 +3,7 @@ import { AlertCircle, Film, Image as ImageIcon, ImagePlus, Inbox, Loader2, Play,
 import { KieModelBrowser, MODEL_OPTION_LABELS } from './KieModelBrowser'
 import { OutputMedia } from './OutputMedia'
 import { mediaUrl, type CatalogModel, type Media } from '../../api/studio'
+import type { VRLDocument } from '../../vrl/core'
 import {
   clampNodeWidth,
   isWide,
@@ -51,6 +52,8 @@ interface NodeCardProps {
   onUploadMedia?: (file: File) => Promise<Media | null>
   account?: string
   onSaveOutputVersion?: (file: File) => Promise<Media | null>
+  /** Turns VRL instructions on an output image into new generation nodes. */
+  onVrlGenerate?: (sourceId: string, doc: VRLDocument, marked: File) => Promise<void>
   onDelete: () => void
 }
 
@@ -631,7 +634,7 @@ export function MediaGrid({ items, wide = false }: { items: OutputRef[]; wide?: 
   )
 }
 
-function OutputBody({ node, graph, media, account, onChange, onSaveOutputVersion }: NodeCardProps & { node: Extract<GraphNode, { type: 'output' }> }) {
+function OutputBody({ node, graph, media, account, onChange, onSaveOutputVersion, onVrlGenerate }: NodeCardProps & { node: Extract<GraphNode, { type: 'output' }> }) {
   const linked = graph.edges
     .filter((e) => e.target === node.id)
     .map((e) => graph.nodes.find((n) => n.id === e.source))
@@ -646,7 +649,7 @@ function OutputBody({ node, graph, media, account, onChange, onSaveOutputVersion
   return items.length > 0 ? (
     <OutputMedia node={node} items={items} media={media} account={account}
       onResize={(width) => onChange({ ...node, width: clampNodeWidth(width), data: { ...node.data, width: undefined } })}
-      onSaveVersion={onSaveOutputVersion} />
+      onSaveVersion={onSaveOutputVersion} onVrlGenerate={onVrlGenerate} />
   ) : (
     <div className="h-28 rounded-xl border border-dashed border-stone-300/80 dark:border-white/15 flex items-center justify-center text-center px-4 text-[11px] text-stone-400">
       Branchez des générateurs : leurs résultats se rassemblent ici.

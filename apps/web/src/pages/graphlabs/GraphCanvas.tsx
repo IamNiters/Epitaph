@@ -35,6 +35,8 @@ import {
   type Point,
 } from './graph'
 import { NodeCard, type PortGrab } from './nodes'
+import type { VRLDocument } from '../../vrl/core'
+import { vrlPrompt } from '../../vrl/prompt'
 
 type Tool = 'select' | 'hand' | 'cut'
 
@@ -423,6 +425,67 @@ export function GraphCanvas({
     return [node, nodeCounters]
   }
 
+  /**
+   * VRL → generation: next to a Sorties node, adds the original image, the
+   * image with numbered marks, a TEXT node describing the instructions and an
+   * IMAGE GEN node wired to them, plus a new Sorties for its results.
+   */
+  async function createVrlGeneration(outputId: string, sourceId: string, doc: VRLDocument, marked: File) {
+    if (!onUploadMedia) throw new Error('Import impossible dans ce workflow.')
+    const markedMedia = await onUploadMedia(marked)
+    if (!markedMedia) throw new Error('Impossible d’enregistrer l’image annotée.')
+    let g = graphRef.current
+    const anchor = g.nodes.find((n) => n.id === outputId)
+    const x0 = anchor ? anchor.position.x + nodeWidth(anchor) + 140 : 0
+    const y0 = anchor?.position.y ?? 0
+
+    // An image model that takes both references, ideally the preferred one.
+    const preferred = catalog.find((m) => m.id === preferredModels?.image && m.kind === 'image')
+    const twoRefs = (m?: CatalogModel) => Boolean(m?.available && (m.imageInputs?.max ?? 0) >= 2 && !m.frameInputs)
+    const model = twoRefs(preferred) ? preferred : catalog.find((m) => m.kind === 'image' && twoRefs(m)) ??
+      catalog.find((m) => m.kind === 'image' && m.available && (m.imageInputs?.max ?? 0) >= 1) ?? preferred
+    const withMarks = (model?.imageInputs?.max ?? 0) >= 2
+
+    const add = (key: AddableKey, position: Point, patch: (n: GraphNode) => GraphNode = (n) => n) => {
+      const [node, nodeCounters] = makeNode(g, key, position)
+      const created = patch(node)
+      g = { ...g, nodes: [...g.nodes, created], nodeCounters }
+      return created
+    }
+    const name = media?.find((m) => m.id === sourceId)?.originalFilename
+    const original = add('media', { x: x0, y: y0 }, (n) => n.type === 'image' ? { ...n, data: { mediaId: sourceId, name } } : n)
+    const marks = withMarks
+      ? add('media', { x: x0, y: y0 + 300 }, (n) => n.type === 'image'
+        ? { ...n, data: { mediaId: markedMedia.id, name: markedMedia.originalFilename } } : n)
+      : null
+    const text = add('prompt', { x: x0, y: y0 + (withMarks ? 600 : 300) }, (n) =>
+      n.type === 'prompt' ? { ...n, data: { text: vrlPrompt(doc, withMarks) } } : n)
+    const gen = add('image', { x: x0 + NODE_WIDTH + 140, y: y0 + 120 }, (n) =>
+      n.type === 'generate' && model ? { ...n, data: { ...n.data, model: model.id, options: defaultOptions(model) } } : n)
+    const out = add('output', { x: x0 + 2 * (NODE_WIDTH + 140), y: y0 + 120 })
+
+    const ports = inputPorts(gen, catalog)
+    const images = ports.find((p) => p.id === 'images')
+    if (images) {
+      g = connect(g, { source: original.id, sourceHandle: 'image', target: gen.id, targetHandle: 'images' }, images.max)
+      if (marks) g = connect(g, { source: marks.id, sourceHandle: 'image', target: gen.id, targetHandle: 'images' }, images.max)
+    }
+    if (ports.some((p) => p.id === 'prompt')) {
+      g = connect(g, { source: text.id, sourceHandle: 'prompt', target: gen.id, targetHandle: 'prompt' })
+    }
+    const genOut = outputPorts(gen)[0]
+    if (genOut) g = connect(g, { source: gen.id, sourceHandle: genOut.id, target: out.id, targetHandle: 'media' })
+
+    // Bring the new nodes into view.
+    const rect = containerRef.current?.getBoundingClientRect()
+    if (rect) {
+      const zoom = Math.min(g.viewport.zoom, 0.8)
+      g = { ...g, viewport: { zoom, x: rect.width / 2 - (x0 + NODE_WIDTH * 1.5 + 140) * zoom, y: rect.height / 3 - (y0 + 120) * zoom } }
+    }
+    onChange(g)
+    setSelectedNode(gen.id)
+  }
+
   // --- Derived rendering data -----------------------------------------------------
   const compatibleNodes = connectMenu ? connectOptions(connectMenu.grab) : []
 
@@ -649,6 +712,9 @@ export function GraphCanvas({
               onChange({ ...current, nodes })
               return version
             } : undefined}
+            onVrlGenerate={node.type === 'output' && onUploadMedia
+              ? (sourceId, doc, marked) => createVrlGeneration(node.id, sourceId, doc, marked)
+              : undefined}
             onDelete={() => {
               onChange(removeNode(graph, node.id))
               setSelectedNode(null)

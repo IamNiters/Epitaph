@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { Columns2, Expand, Minimize2, Sparkles, X } from 'lucide-react'
 import { mediaUrl, type Media } from '../../api/studio'
+import type { VRLDocument } from '../../vrl/core'
 import { Overlay } from '../../vrl/Overlay'
 import { documentKey, loadDocument } from '../../vrl/storage'
 import { isWide, NODE_WIDTH, type GraphNode, type OutputRef } from './graph'
@@ -12,13 +13,15 @@ type Props = {
   account?: string
   onResize: (width: number) => void
   onSaveVersion?: (file: File) => Promise<Media | null>
+  /** Creates generation nodes from VRL instructions on `sourceId`. */
+  onVrlGenerate?: (sourceId: string, doc: VRLDocument, marked: File) => Promise<void>
 }
 
 const stop = (e: { stopPropagation: () => void }) => e.stopPropagation()
 const control = 'inline-flex items-center gap-1 rounded-lg border border-stone-200 px-2 py-1 text-[11px] font-medium hover:bg-violet-500/10 dark:border-white/15'
 const Editor = lazy(() => import('../../vrl/Editor').then((module) => ({ default: module.Editor })))
 
-export function OutputMedia({ node, items, media, account, onResize, onSaveVersion }: Props) {
+export function OutputMedia({ node, items, media, account, onResize, onSaveVersion, onVrlGenerate }: Props) {
   const images = items.filter((item) => item.kind === 'image')
   const [dialog, setDialog] = useState<{ mode: 'view' | 'vrl' | 'compare'; id: string }>()
   const [second, setSecond] = useState('')
@@ -85,10 +88,12 @@ export function OutputMedia({ node, items, media, account, onResize, onSaveVersi
 
       {dialog && (
         <dialog ref={modal} aria-labelledby={'output-dialog-' + node.id}
-          className="fixed inset-0 m-auto max-h-[92dvh] w-[min(96vw,1280px)] max-w-none overflow-auto rounded-2xl bg-white p-3 text-stone-900 shadow-2xl backdrop:bg-black/65 dark:bg-stone-900 dark:text-stone-50 md:p-5"
+          className={dialog.mode === 'vrl'
+            ? 'fixed inset-0 m-0 flex h-dvh max-h-none w-screen max-w-none flex-col overflow-hidden bg-white p-3 text-stone-900 backdrop:bg-black/65 dark:bg-stone-900 dark:text-stone-50 md:p-4'
+            : 'fixed inset-0 m-auto max-h-[92dvh] w-[min(96vw,1280px)] max-w-none overflow-auto rounded-2xl bg-white p-3 text-stone-900 shadow-2xl backdrop:bg-black/65 dark:bg-stone-900 dark:text-stone-50 md:p-5'}
           onPointerDown={stop} onWheel={stop}
           onCancel={(e) => { e.preventDefault(); if (!saving) setDialog(undefined) }}>
-          <div className="mb-3 flex flex-wrap items-center gap-2">
+          <div className="mb-3 flex shrink-0 flex-wrap items-center gap-2">
             <h2 id={'output-dialog-' + node.id} className="mr-auto min-w-0 truncate text-lg font-semibold">
               {dialog.mode === 'compare' ? 'Comparer les sorties' : dialog.mode === 'vrl' ? 'Écrire en VRL' : label(dialog.id)}
             </h2>
@@ -127,7 +132,12 @@ export function OutputMedia({ node, items, media, account, onResize, onSaveVersi
           )}
           {dialog.mode === 'vrl' && account && onSaveVersion && (
             <Suspense fallback={<p role="status">Chargement de VRL…</p>}>
-              <Editor key={dialog.id} assetId={dialog.id} name={label(dialog.id)} sourceUrl={mediaUrl(dialog.id)}
+              <div className="min-h-0 flex-1">
+              <Editor key={dialog.id} assetId={dialog.id} fullscreen
+              onCreateGeneration={onVrlGenerate ? async (doc, marked) => {
+                await onVrlGenerate(dialog.id, doc, marked)
+                setDialog(undefined)
+              } : undefined} name={label(dialog.id)} sourceUrl={mediaUrl(dialog.id)}
               storageKey={documentKey(account, dialog.id)} onDocumentChange={() => refresh((n) => n + 1)}
               onSave={async (file, manifest) => {
                 setSaving(true)
@@ -139,6 +149,7 @@ export function OutputMedia({ node, items, media, account, onResize, onSaveVersi
                   } catch { /* The new asset is already saved in GraphLabs. */ }
                 } finally { setSaving(false) }
               }} />
+              </div>
             </Suspense>
           )}
         </dialog>
