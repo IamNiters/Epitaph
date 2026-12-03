@@ -3,6 +3,7 @@ import { Link, useMatch, useNavigate, useParams } from 'react-router-dom'
 import { ArrowLeft, ArrowRight, BookOpen, Check, ChevronDown, Circle, Clock3, Eye, Pencil, Plus, Save, Target } from 'lucide-react'
 import { completeLesson, createLesson, getCourse, updateCourse, updateLesson, type Lesson, type LessonContent } from '../../api/courses'
 import { getClass } from '../../api/education'
+import { useAuth } from '../../context/AuthContext'
 import { courseUrl } from './ClassCourses'
 import { LessonBlockEditor, LessonBlockView, newLessonBlock, readLessonBlocks, saveLessonBlocks, type LessonBlock } from './LessonBlocks'
 import { Badge, Button, Empty, ErrorNote, Field, Loading, Modal, useAction, useLoad } from './ui'
@@ -211,7 +212,7 @@ function CourseWorkspace({ classId, courseId, lessonId }: { classId: string; cou
             <LessonBlockEditor key={editorVersion} blocks={blocks} onChange={blocks => setLessonEdit({ ...draft, blocks, blocksChanged: true })} />
           </fieldset>
           {course.published && <p className="text-xs text-stone-600 dark:text-stone-300">Les changements enregistrés sont visibles immédiatement par les élèves.</p>}
-        </form> : lesson ? <LessonReader key={`lecture-${lesson.id}`} lesson={lesson} blocks={blocks} index={index} count={program.length}
+        </form> : lesson ? <LessonReader key={`lecture-${lesson.id}`} lesson={lesson} blocks={blocks} index={index} count={program.length} preview={preview}
           previousUrl={previous ? lessonUrl(previous.id) : undefined} nextUrl={next ? lessonUrl(next.id) : undefined}
           onPrevious={event => followLesson(event, previous?.id)} onNext={event => followLesson(event, next?.id)}
           pending={complete.pending} completionError={complete.error}
@@ -262,11 +263,12 @@ function CourseWorkspace({ classId, courseId, lessonId }: { classId: string; cou
   </div>
 }
 
-function LessonReader({ lesson, blocks, index, count, previousUrl, nextUrl, onPrevious, onNext, pending, completionError, onComplete }: {
-  lesson: Lesson; blocks: LessonBlock[]; index: number; count: number; previousUrl?: string; nextUrl?: string;
+function LessonReader({ lesson, blocks, index, count, preview, previousUrl, nextUrl, onPrevious, onNext, pending, completionError, onComplete }: {
+  lesson: Lesson; blocks: LessonBlock[]; index: number; count: number; preview: boolean; previousUrl?: string; nextUrl?: string;
   onPrevious: (event: MouseEvent<HTMLAnchorElement>) => void; onNext: (event: MouseEvent<HTMLAnchorElement>) => void;
   pending: boolean; completionError: string | null; onComplete: () => void;
 }) {
+  const { user } = useAuth()
   const objectives = lesson.objectives.split(/\r?\n/).map(line => line.trim()).filter(Boolean)
   return <div className="aula-lesson-body">
     <article className="space-y-7">
@@ -282,7 +284,7 @@ function LessonReader({ lesson, blocks, index, count, previousUrl, nextUrl, onPr
         <ul className="mt-3 grid gap-2 text-sm xl:grid-cols-2">{objectives.map((objective, i) => <li key={i} className="flex items-start gap-2 break-words"><Check size={15} className="mt-0.5 shrink-0 text-emerald-700 dark:text-emerald-400" /><span className="min-w-0">{objective}</span></li>)}</ul>
       </section>}
       <div className="space-y-4 break-words leading-relaxed text-stone-700 dark:text-stone-200">
-        {blocks.map(block => <LessonBlockView key={block.id} block={block} />)}
+        {blocks.map(block => <LessonBlockView key={block.id} block={block} lessonId={lesson.id} preview={preview} studentId={user?.id} />)}
       </div>
       <footer className="grid gap-3 border-t border-stone-200 pt-5 dark:border-white/10">
         {lesson.completed ? <p className="inline-flex items-center gap-2 text-sm font-semibold text-emerald-700 dark:text-emerald-400"><Check size={17} /> Leçon terminée</p> :
