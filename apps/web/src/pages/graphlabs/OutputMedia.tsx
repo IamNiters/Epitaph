@@ -1,16 +1,15 @@
-import { lazy, Suspense, useEffect, useRef, useState, type PointerEvent } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { Columns2, Expand, Minimize2, Sparkles, X } from 'lucide-react'
 import { mediaUrl, type Media } from '../../api/studio'
 import { Overlay } from '../../vrl/Overlay'
 import { documentKey, loadDocument } from '../../vrl/storage'
-import { MAX_OUTPUT_WIDTH, NODE_WIDTH, nodeWidth, type GraphNode, type OutputRef } from './graph'
+import { isWide, NODE_WIDTH, type GraphNode, type OutputRef } from './graph'
 
 type Props = {
   node: Extract<GraphNode, { type: 'output' }>
   items: OutputRef[]
   media?: Media[]
   account?: string
-  zoom: number
   onResize: (width: number) => void
   onSaveVersion?: (file: File) => Promise<Media | null>
 }
@@ -19,7 +18,7 @@ const stop = (e: { stopPropagation: () => void }) => e.stopPropagation()
 const control = 'inline-flex items-center gap-1 rounded-lg border border-stone-200 px-2 py-1 text-[11px] font-medium hover:bg-violet-500/10 dark:border-white/15'
 const Editor = lazy(() => import('../../vrl/Editor').then((module) => ({ default: module.Editor })))
 
-export function OutputMedia({ node, items, media, account, zoom, onResize, onSaveVersion }: Props) {
+export function OutputMedia({ node, items, media, account, onResize, onSaveVersion }: Props) {
   const images = items.filter((item) => item.kind === 'image')
   const [dialog, setDialog] = useState<{ mode: 'view' | 'vrl' | 'compare'; id: string }>()
   const [second, setSecond] = useState('')
@@ -27,10 +26,8 @@ export function OutputMedia({ node, items, media, account, zoom, onResize, onSav
   const [showAnnotations, setShowAnnotations] = useState(true)
   const [, refresh] = useState(0)
   const modal = useRef<HTMLDialogElement>(null)
-  const drag = useRef<{ start: number; width: number }>(null)
   const onlyImage = items.length === 1 && images.length === 1 ? images[0] : undefined
-  const expanded = !!onlyImage && nodeWidth(node) > NODE_WIDTH
-  const width = nodeWidth(node)
+  const expanded = isWide(node)
   const label = (id: string) => media?.find((item) => item.id === id)?.originalFilename ?? 'Image ' + (images.findIndex((item) => item.id === id) + 1)
 
   useEffect(() => {
@@ -55,14 +52,10 @@ export function OutputMedia({ node, items, media, account, zoom, onResize, onSav
     setDialog({ mode: 'compare', id })
   }
 
-  function resize(e: PointerEvent<HTMLButtonElement>) {
-    if (drag.current) onResize(Math.round(drag.current.width + (e.clientX - drag.current.start) / zoom))
-  }
-
   return (
     <div className="space-y-2" onPointerDown={stop}>
       <div className="flex flex-wrap gap-1.5">
-        {onlyImage && <button type="button" className={control} onClick={() => onResize(expanded ? NODE_WIDTH : 560)}
+        {images.length > 0 && <button type="button" className={control} onClick={() => onResize(expanded ? NODE_WIDTH : images.length > 1 ? 720 : 560)}
           aria-expanded={expanded}>
           {expanded ? <Minimize2 size={12} /> : <Expand size={12} />}{expanded ? 'Réduire' : 'Agrandir'}
         </button>}
@@ -72,7 +65,7 @@ export function OutputMedia({ node, items, media, account, zoom, onResize, onSav
         {images.length > 1 && <button type="button" className={control} onClick={() => open('compare', images[0].id)}>
           <Columns2 size={12} /> Comparer
         </button>}
-        {expanded && annotations(onlyImage.id).length > 0 && <label className="inline-flex items-center gap-1 text-[11px]">
+        {expanded && onlyImage && annotations(onlyImage.id).length > 0 && <label className="inline-flex items-center gap-1 text-[11px]">
           <input type="checkbox" checked={showAnnotations} onChange={(e) => setShowAnnotations(e.target.checked)} /> Annotations VRL
         </label>}
       </div>
@@ -85,31 +78,10 @@ export function OutputMedia({ node, items, media, account, zoom, onResize, onSav
             className="relative block w-full min-w-0 overflow-hidden rounded-xl border border-stone-200 bg-stone-950 dark:border-white/10">
             <img src={mediaUrl(item.id)} alt={label(item.id)} loading="lazy"
               className={'block w-full ' + (expanded ? 'h-auto' : 'aspect-square object-cover')} />
-            {expanded && showAnnotations && <Overlay annotations={annotations(item.id)} />}
+            {expanded && onlyImage && showAnnotations && <Overlay annotations={annotations(item.id)} />}
           </button>
         ))}
       </div>
-      {onlyImage && (
-        <button type="button" className="absolute bottom-1 right-1 z-10 size-5 cursor-ew-resize touch-none rounded bg-stone-900/80 text-xs text-white"
-          aria-label="Redimensionner le nœud Sorties" title="Glisser pour redimensionner"
-          onKeyDown={(e) => {
-            if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
-            e.preventDefault(); e.stopPropagation()
-            onResize(width + (e.key === 'ArrowRight' ? 32 : -32))
-          }}
-          onClick={(e) => { if (e.detail === 0) onResize(width === NODE_WIDTH ? 560 : NODE_WIDTH) }}
-          onPointerDown={(e) => {
-            stop(e)
-            if (e.button !== 0) return
-            drag.current = { start: e.clientX, width }
-            e.currentTarget.setPointerCapture(e.pointerId)
-          }}
-          onPointerMove={resize}
-          onPointerUp={(e) => { resize(e); drag.current = null }}
-          onPointerCancel={() => { drag.current = null }}>
-          ↔
-        </button>
-      )}
 
       {dialog && (
         <dialog ref={modal} aria-labelledby={'output-dialog-' + node.id}
@@ -175,6 +147,3 @@ export function OutputMedia({ node, items, media, account, zoom, onResize, onSav
   )
 }
 
-export function clampOutputWidth(width: number) {
-  return Math.max(NODE_WIDTH, Math.min(MAX_OUTPUT_WIDTH, width))
-}

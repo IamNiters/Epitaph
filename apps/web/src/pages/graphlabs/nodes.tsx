@@ -1,9 +1,12 @@
 import { useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { AlertCircle, Film, Image as ImageIcon, ImagePlus, Inbox, Loader2, Play, Settings, SlidersHorizontal, Type, Upload, Wand2, X } from 'lucide-react'
 import { KieModelBrowser, MODEL_OPTION_LABELS } from './KieModelBrowser'
-import { clampOutputWidth, OutputMedia } from './OutputMedia'
+import { OutputMedia } from './OutputMedia'
 import { mediaUrl, type CatalogModel, type Media } from '../../api/studio'
 import {
+  clampNodeWidth,
+  isWide,
+  NODE_WIDTH,
   nodeWidth,
   PORT_COLORS,
   PORT_GAP,
@@ -131,6 +134,18 @@ export function NodeCard(props: NodeCardProps) {
           {node.type === 'output' && <OutputBody {...props} node={node} />}
         </div>
 
+        <ResizeHandle
+          node={node}
+          zoom={graph.viewport.zoom}
+          onResize={(width) =>
+            props.onChange(
+              node.type === 'output'
+                ? { ...node, width, data: { ...node.data, width: undefined } }
+                : { ...node, width },
+            )
+          }
+        />
+
         {inputs.map((port, i) => (
           <PortHandle
             key={port.id}
@@ -234,7 +249,7 @@ function MediaBody({ node, media, onUploadMedia, onChange }: NodeCardProps & { n
         <img
           src={mediaUrl(node.data.mediaId)}
           alt={node.data.name ?? 'Image d’entrée'}
-          className="w-full aspect-video object-cover rounded-xl border border-stone-200/70 dark:border-white/10 bg-stone-100"
+          className={`w-full rounded-xl border border-stone-200/70 dark:border-white/10 bg-stone-100 ${isWide(node) ? 'h-auto' : 'aspect-video object-cover'}`}
         />
       ) : (
         <div className="h-24 rounded-xl border border-dashed border-stone-300/80 dark:border-white/15 flex items-center justify-center text-center px-4 text-[11px] text-stone-400">
@@ -526,7 +541,7 @@ function GenerateBody({
         </div>
       )}
 
-      <Preview data={node.data} running={running} />
+      <Preview data={node.data} running={running} wide={isWide(node)} />
 
       {node.data.status === 'failed' && node.data.error && (
         <p role="alert" className="flex items-start gap-1.5 text-[11px] text-red-600 dark:text-red-300">
@@ -564,9 +579,9 @@ const OPTION_HINTS: Record<string, string> = {
   upscaleFactor: 'Facteur d’agrandissement de l’image.',
 }
 
-function Preview({ data, running }: { data: GenerateData; running: boolean }) {
+function Preview({ data, running, wide }: { data: GenerateData; running: boolean; wide: boolean }) {
   const outputs = data.outputs ?? []
-  if (outputs.length > 0) return <MediaGrid items={outputs} />
+  if (outputs.length > 0) return <MediaGrid items={outputs} wide={wide} />
   return (
     <div className="h-36 rounded-xl border border-stone-200/70 dark:border-white/10 flex flex-col items-center justify-center gap-2 text-center p-4 bg-gradient-to-br from-[#C8B5F5]/18 via-transparent to-[#A9D9F5]/15">
       <span className="w-9 h-9 rounded-2xl bg-[#C8B5F5]/30 border border-[#C8B5F5]/60 flex items-center justify-center text-stone-800 dark:text-[#C8B5F5]">
@@ -579,7 +594,7 @@ function Preview({ data, running }: { data: GenerateData; running: boolean }) {
   )
 }
 
-export function MediaGrid({ items }: { items: OutputRef[] }) {
+export function MediaGrid({ items, wide = false }: { items: OutputRef[]; wide?: boolean }) {
   return (
     <div className={`grid gap-2 ${items.length > 1 ? 'grid-cols-2' : 'grid-cols-1'}`}>
       {items.map((item) =>
@@ -607,7 +622,7 @@ export function MediaGrid({ items }: { items: OutputRef[] }) {
               src={mediaUrl(item.id)}
               alt="Résultat généré"
               loading="lazy"
-              className="w-full aspect-square object-cover rounded-xl border border-stone-200/70 dark:border-white/10"
+              className={`w-full rounded-xl border border-stone-200/70 dark:border-white/10 ${wide ? 'h-auto' : 'aspect-square object-cover'}`}
             />
           </a>
         ),
@@ -629,12 +644,54 @@ function OutputBody({ node, graph, media, account, onChange, onSaveOutputVersion
     })
   const items = [...new Map([...linked, ...(node.data.versions ?? [])].map((item) => [item.id, item])).values()]
   return items.length > 0 ? (
-    <OutputMedia node={node} items={items} media={media} account={account} zoom={graph.viewport.zoom}
-      onResize={(width) => onChange({ ...node, data: { ...node.data, width: clampOutputWidth(width) } })}
+    <OutputMedia node={node} items={items} media={media} account={account}
+      onResize={(width) => onChange({ ...node, width: clampNodeWidth(width), data: { ...node.data, width: undefined } })}
       onSaveVersion={onSaveOutputVersion} />
   ) : (
     <div className="h-28 rounded-xl border border-dashed border-stone-300/80 dark:border-white/15 flex items-center justify-center text-center px-4 text-[11px] text-stone-400">
       Branchez des générateurs : leurs résultats se rassemblent ici.
     </div>
+  )
+}
+
+/** Bottom-right grip: drag to widen or narrow the node (images grow with it). */
+function ResizeHandle({ node, zoom, onResize }: { node: GraphNode; zoom: number; onResize: (width: number) => void }) {
+  const drag = useRef<{ start: number; width: number } | null>(null)
+  const width = nodeWidth(node)
+  const move = (e: ReactPointerEvent) => {
+    if (drag.current) onResize(clampNodeWidth(drag.current.width + (e.clientX - drag.current.start) / zoom))
+  }
+  return (
+    <button
+      type="button"
+      aria-label={`Redimensionner ${node.label}`}
+      title="Glisser pour redimensionner · double-clic : taille par défaut"
+      className="absolute -bottom-1 -right-1 z-20 w-5 h-5 flex items-end justify-end p-0.5 cursor-nwse-resize touch-none text-stone-400 hover:text-[#7456F1] dark:hover:text-[#C8B5F5] focus-visible:text-[#7456F1] outline-none"
+      onPointerDown={(e) => {
+        stop(e)
+        if (e.button !== 0) return
+        drag.current = { start: e.clientX, width }
+        e.currentTarget.setPointerCapture(e.pointerId)
+      }}
+      onPointerMove={move}
+      onPointerUp={(e) => {
+        move(e)
+        drag.current = null
+      }}
+      onPointerCancel={() => {
+        drag.current = null
+      }}
+      onDoubleClick={() => onResize(NODE_WIDTH)}
+      onKeyDown={(e) => {
+        if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
+        e.preventDefault()
+        e.stopPropagation()
+        onResize(clampNodeWidth(width + (e.key === 'ArrowRight' ? 32 : -32)))
+      }}
+    >
+      <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+        <path d="M9 1 L1 9 M9 5 L5 9" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+      </svg>
+    </button>
   )
 }
