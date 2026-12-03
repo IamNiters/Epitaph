@@ -45,7 +45,7 @@ import { AuthModal } from '../../components/AuthModal'
 import { useAuth } from '../../context/AuthContext'
 import { defaults, previewStyle, readWorkspacePreview } from '../../design-theme'
 import '../../styles/graphlabs-studio.css'
-import { defaultOptions, generationInputError, imagesFor, mediaForInput, normalizeGraph, promptFor, starterGraph, uid, updateNode, type Graph, type GraphNode } from './graph'
+import { defaultOptions, generationInputError, imagesFor, mediaForInput, normalizeGraph, promptFor, recordGeneration, starterGraph, syncOutputs, uid, updateNode, type Graph, type GraphNode } from './graph'
 import { GraphCanvas } from './GraphCanvas'
 import { GraphLabsDemo } from './GraphLabsDemo'
 import { useTheme } from './useTheme'
@@ -426,7 +426,7 @@ function Studio({
     fetchWorkflow(projectId, workflowId)
       .then((wf) => {
         if (!active) return
-        const loaded = normalizeGraph(wf.graph)
+        const loaded = syncOutputs(normalizeGraph(wf.graph))
         loadedViewport.current = loaded.viewport
         liveRef.current.resetBase(loaded)
         setGraph(supervising ? loaded : withHandedPrompt(loaded))
@@ -522,8 +522,10 @@ function Studio({
       }
       // Panning and zooming are personal while supervising.
       if (!(supervising && viewportOnly)) dirty.current = true
-      setGraph(next)
-      liveRef.current.publish(next)
+      // Sorties keep what reached them, even once unwired.
+      const synced = viewportOnly ? next : syncOutputs(next)
+      setGraph(synced)
+      liveRef.current.publish(synced)
     },
     [watchOnly, supervising],
   )
@@ -532,7 +534,7 @@ function Studio({
     dirty.current = true
     setGraph((g) => {
       if (!g) return g
-      const next = updateNode(g, nodeId, patch)
+      const next = syncOutputs(updateNode(g, nodeId, patch))
       liveRef.current.publish(next)
       return next
     })
@@ -578,7 +580,8 @@ function Studio({
       const prompt = promptFor(g, nodeId) ?? ''
       patchNode(nodeId, (n) =>
         n.type === 'generate'
-          ? { ...n, data: { ...n.data, status: 'queued', error: null, outputs: [] } }
+          // The previous result stays visible (and in the history) while this one runs.
+          ? { ...n, data: { ...n.data, status: 'queued', error: null } }
           : n,
       )
       try {
@@ -641,10 +644,11 @@ function Studio({
               ? {
                   ...n,
                   data: {
-                    ...n.data,
+                    ...(job.status === 'succeeded'
+                      ? recordGeneration(n.data, jobId, job.outputs.map((o) => ({ id: o.id, kind: o.kind })))
+                      : n.data),
                     status: job.status,
                     error: job.error,
-                    outputs: job.outputs.map((o) => ({ id: o.id, kind: o.kind })),
                   },
                 }
               : n,

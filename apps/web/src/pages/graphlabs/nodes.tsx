@@ -1,5 +1,5 @@
 import { useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
-import { AlertCircle, Film, Image as ImageIcon, ImagePlus, Inbox, Loader2, Play, Settings, SlidersHorizontal, Type, Upload, Wand2, X } from 'lucide-react'
+import { AlertCircle, ChevronLeft, ChevronRight, Film, Image as ImageIcon, ImagePlus, Inbox, Loader2, Play, Settings, SlidersHorizontal, Type, Upload, Wand2, X } from 'lucide-react'
 import { KieModelBrowser, MODEL_OPTION_LABELS } from './KieModelBrowser'
 import { OutputMedia } from './OutputMedia'
 import { mediaUrl, type CatalogModel, type Media } from '../../api/studio'
@@ -13,7 +13,9 @@ import {
   PORT_GAP,
   PORT_TOP,
   generationInputError,
+  generationsOf,
   inputPorts,
+  outputItems,
   mediaForInput,
   outputPorts,
   promptFor,
@@ -544,7 +546,8 @@ function GenerateBody({
         </div>
       )}
 
-      <Preview data={node.data} running={running} wide={isWide(node)} />
+      <Preview data={node.data} running={running} wide={isWide(node)}
+        onPick={(outputs) => onChange({ ...node, data: { ...node.data, outputs } })} />
 
       {node.data.status === 'failed' && node.data.error && (
         <p role="alert" className="flex items-start gap-1.5 text-[11px] text-red-600 dark:text-red-300">
@@ -582,9 +585,41 @@ const OPTION_HINTS: Record<string, string> = {
   upscaleFactor: 'Facteur d’agrandissement de l’image.',
 }
 
-function Preview({ data, running, wide }: { data: GenerateData; running: boolean; wide: boolean }) {
+function Preview({ data, running, wide, onPick }: {
+  data: GenerateData
+  running: boolean
+  wide: boolean
+  /** Makes another generation the current one (shown and fed downstream). */
+  onPick: (outputs: OutputRef[]) => void
+}) {
   const outputs = data.outputs ?? []
-  if (outputs.length > 0) return <MediaGrid items={outputs} wide={wide} />
+  const generations = generationsOf(data)
+  const found = generations.findIndex((g) => g.outputs.some((o) => o.id === outputs[0]?.id))
+  const index = found >= 0 ? found : generations.length - 1
+  if (outputs.length > 0) {
+    const go = (i: number) => onPick(generations[i].outputs)
+    return (
+      <div className="relative flex flex-col gap-1.5">
+        <MediaGrid items={outputs} wide={wide} />
+        {running && (
+          <span className="absolute left-2 top-2 inline-flex items-center gap-1 rounded-md bg-stone-950/75 px-1.5 py-0.5 text-[10px] font-medium text-white">
+            <Loader2 size={11} className="animate-spin" /> Nouvelle génération…
+          </span>
+        )}
+        {generations.length > 1 && (
+          <div className="flex items-center gap-1.5" onPointerDown={stop}>
+            <button type="button" aria-label="Génération précédente" disabled={index <= 0} onClick={() => go(index - 1)}
+              className="size-6 shrink-0 inline-flex items-center justify-center rounded-md border border-stone-200 disabled:opacity-35 dark:border-white/15"><ChevronLeft size={13} /></button>
+            <input type="range" min={0} max={generations.length - 1} value={index} aria-label="Choisir la génération"
+              onChange={(e) => go(+e.target.value)} className="min-w-0 flex-1 accent-[#7456F1]" />
+            <button type="button" aria-label="Génération suivante" disabled={index >= generations.length - 1} onClick={() => go(index + 1)}
+              className="size-6 shrink-0 inline-flex items-center justify-center rounded-md border border-stone-200 disabled:opacity-35 dark:border-white/15"><ChevronRight size={13} /></button>
+            <span className="shrink-0 text-[10px] font-medium tabular-nums text-stone-500 dark:text-stone-400">{index + 1} / {generations.length}</span>
+          </div>
+        )}
+      </div>
+    )
+  }
   return (
     <div className="h-36 rounded-xl border border-stone-200/70 dark:border-white/10 flex flex-col items-center justify-center gap-2 text-center p-4 bg-gradient-to-br from-[#C8B5F5]/18 via-transparent to-[#A9D9F5]/15">
       <span className="w-9 h-9 rounded-2xl bg-[#C8B5F5]/30 border border-[#C8B5F5]/60 flex items-center justify-center text-stone-800 dark:text-[#C8B5F5]">
@@ -635,20 +670,19 @@ export function MediaGrid({ items, wide = false }: { items: OutputRef[]; wide?: 
 }
 
 function OutputBody({ node, graph, media, account, onChange, onSaveOutputVersion, onVrlGenerate }: NodeCardProps & { node: Extract<GraphNode, { type: 'output' }> }) {
-  const linked = graph.edges
-    .filter((e) => e.target === node.id)
-    .map((e) => graph.nodes.find((n) => n.id === e.source))
-    .flatMap((n): OutputRef[] => {
-      if (n?.type === 'generate') return n.data.outputs ?? []
-      if ((n?.type === 'image' || n?.type === 'video') && n.data.mediaId) {
-        return [{ id: n.data.mediaId, kind: n.type }]
-      }
-      return []
-    })
-  const items = [...new Map([...linked, ...(node.data.versions ?? [])].map((item) => [item.id, item])).values()]
+  const items = outputItems(graph, node)
   return items.length > 0 ? (
     <OutputMedia node={node} items={items} media={media} account={account}
       onResize={(width) => onChange({ ...node, width: clampNodeWidth(width), data: { ...node.data, width: undefined } })}
+      onDismiss={(id) => onChange({
+        ...node,
+        data: {
+          ...node.data,
+          received: node.data.received?.filter((o) => o.id !== id),
+          versions: node.data.versions?.filter((o) => o.id !== id),
+          dismissed: [...new Set([...(node.data.dismissed ?? []), id])],
+        },
+      })}
       onSaveVersion={onSaveOutputVersion} onVrlGenerate={onVrlGenerate} />
   ) : (
     <div className="h-28 rounded-xl border border-dashed border-stone-300/80 dark:border-white/15 flex items-center justify-center text-center px-4 text-[11px] text-stone-400">

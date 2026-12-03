@@ -1,10 +1,10 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
-import { Columns2, Expand, Minimize2, Sparkles, X } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Columns2, Expand, GalleryHorizontal, LayoutGrid, Minimize2, Sparkles, X } from 'lucide-react'
 import { mediaUrl, type Media } from '../../api/studio'
 import type { VRLDocument } from '../../vrl/core'
 import { Overlay } from '../../vrl/Overlay'
 import { documentKey, loadDocument } from '../../vrl/storage'
-import { isWide, NODE_WIDTH, type GraphNode, type OutputRef } from './graph'
+import { isWide, nodeWidth, NODE_WIDTH, type GraphNode, type OutputRef } from './graph'
 
 type Props = {
   node: Extract<GraphNode, { type: 'output' }>
@@ -12,6 +12,8 @@ type Props = {
   media?: Media[]
   account?: string
   onResize: (width: number) => void
+  /** Removes one item from this Sorties node. */
+  onDismiss?: (id: string) => void
   onSaveVersion?: (file: File) => Promise<Media | null>
   /** Creates generation nodes from VRL instructions on `sourceId`. */
   onVrlGenerate?: (sourceId: string, doc: VRLDocument, marked: File) => Promise<void>
@@ -21,7 +23,7 @@ const stop = (e: { stopPropagation: () => void }) => e.stopPropagation()
 const control = 'inline-flex items-center gap-1 rounded-lg border border-stone-200 px-2 py-1 text-[11px] font-medium hover:bg-violet-500/10 dark:border-white/15'
 const Editor = lazy(() => import('../../vrl/Editor').then((module) => ({ default: module.Editor })))
 
-export function OutputMedia({ node, items, media, account, onResize, onSaveVersion, onVrlGenerate }: Props) {
+export function OutputMedia({ node, items, media, account, onResize, onDismiss, onSaveVersion, onVrlGenerate }: Props) {
   const images = items.filter((item) => item.kind === 'image')
   const [dialog, setDialog] = useState<{ mode: 'view' | 'vrl' | 'compare'; id: string }>()
   const [second, setSecond] = useState('')
@@ -29,7 +31,17 @@ export function OutputMedia({ node, items, media, account, onResize, onSaveVersi
   const [showAnnotations, setShowAnnotations] = useState(true)
   const [, refresh] = useState(0)
   const modal = useRef<HTMLDialogElement>(null)
-  const onlyImage = items.length === 1 && images.length === 1 ? images[0] : undefined
+  const [layout, setLayout] = useState<'viewer' | 'grid'>('viewer')
+  const [index, setIndex] = useState(items.length - 1)
+  // A new result arriving becomes the one shown.
+  const count = useRef(items.length)
+  useEffect(() => {
+    if (items.length > count.current) setIndex(items.length - 1)
+    else if (index > items.length - 1) setIndex(items.length - 1)
+    count.current = items.length
+  }, [items.length, index])
+  const current = items[Math.max(0, Math.min(index, items.length - 1))]
+  const currentImage = current?.kind === 'image' ? current : undefined
   const expanded = isWide(node)
   const label = (id: string) => media?.find((item) => item.id === id)?.originalFilename ?? 'Image ' + (images.findIndex((item) => item.id === id) + 1)
 
@@ -48,6 +60,33 @@ export function OutputMedia({ node, items, media, account, onResize, onSaveVersi
     setDialog({ mode, id })
   }
 
+  /** One output, with a remove button on hover. */
+  function renderItem(item: OutputRef, big = false, onSelect?: () => void) {
+    return (
+      <div key={item.id} className="group relative min-w-0">
+        {item.kind === 'video' ? (
+          <video src={mediaUrl(item.id)} controls muted playsInline preload="metadata"
+            className="w-full rounded-xl border border-stone-200 bg-stone-950 dark:border-white/10" />
+        ) : (
+          <button type="button" aria-label={(onSelect ? 'Afficher ' : 'Ouvrir ') + label(item.id)}
+            onClick={onSelect ?? (() => open('view', item.id))}
+            className="relative block w-full min-w-0 overflow-hidden rounded-xl border border-stone-200 bg-stone-950 dark:border-white/10">
+            <img src={mediaUrl(item.id)} alt={label(item.id)} loading="lazy"
+              className={'block w-full ' + (expanded || big ? 'h-auto' : 'aspect-square object-cover')} />
+            {big && expanded && showAnnotations && <Overlay annotations={annotations(item.id)} />}
+          </button>
+        )}
+        {onDismiss && (
+          <button type="button" title="Retirer de cette sortie" aria-label={'Retirer ' + label(item.id) + ' de la sortie'}
+            onClick={() => onDismiss(item.id)}
+            className="absolute right-1.5 top-1.5 inline-flex size-6 items-center justify-center rounded-md bg-stone-950/70 text-white opacity-0 transition-opacity hover:bg-red-600 focus-visible:opacity-100 group-hover:opacity-100">
+            <X size={12} />
+          </button>
+        )}
+      </div>
+    )
+  }
+
   function compare(id: string) {
     if (second === id || !images.some((image) => image.id === second)) {
       setSecond(images.find((image) => image.id !== id)?.id ?? '')
@@ -57,34 +96,63 @@ export function OutputMedia({ node, items, media, account, onResize, onSaveVersi
 
   return (
     <div className="space-y-2" onPointerDown={stop}>
-      <div className="flex flex-wrap gap-1.5">
+      <div className="flex flex-wrap items-center gap-1.5">
         {images.length > 0 && <button type="button" className={control} onClick={() => onResize(expanded ? NODE_WIDTH : images.length > 1 ? 720 : 560)}
           aria-expanded={expanded}>
           {expanded ? <Minimize2 size={12} /> : <Expand size={12} />}{expanded ? 'Réduire' : 'Agrandir'}
         </button>}
-        {onlyImage && account && onSaveVersion && <button type="button" className={control} onClick={() => open('vrl', onlyImage.id)}>
+        {currentImage && layout === 'viewer' && account && onSaveVersion && <button type="button" className={control} onClick={() => open('vrl', currentImage.id)}>
           <Sparkles size={12} /> Écrire en VRL
         </button>}
-        {images.length > 1 && <button type="button" className={control} onClick={() => open('compare', images[0].id)}>
+        {images.length > 1 && <button type="button" className={control} onClick={() => open('compare', currentImage?.id ?? images[0].id)}>
           <Columns2 size={12} /> Comparer
         </button>}
-        {expanded && onlyImage && annotations(onlyImage.id).length > 0 && <label className="inline-flex items-center gap-1 text-[11px]">
+        {items.length > 1 && <span className="ml-auto inline-flex rounded-lg border border-stone-200 p-0.5 dark:border-white/15">
+          {([['viewer', GalleryHorizontal, 'Visionneuse'], ['grid', LayoutGrid, 'Toutes les images']] as const).map(([id, Icon, title]) => (
+            <button key={id} type="button" title={title} aria-label={title} aria-pressed={layout === id} onClick={() => setLayout(id)}
+              className="inline-flex size-6 items-center justify-center rounded-md text-stone-500 aria-pressed:bg-violet-500/20 aria-pressed:text-violet-700 dark:text-stone-300 dark:aria-pressed:text-violet-200">
+              <Icon size={13} />
+            </button>
+          ))}
+        </span>}
+        {expanded && layout === 'viewer' && currentImage && annotations(currentImage.id).length > 0 && <label className="inline-flex items-center gap-1 text-[11px]">
           <input type="checkbox" checked={showAnnotations} onChange={(e) => setShowAnnotations(e.target.checked)} /> Annotations VRL
         </label>}
       </div>
-      <div className={'grid gap-2 ' + (items.length > 1 ? 'grid-cols-2' : 'grid-cols-1')}>
-        {items.map((item) => item.kind === 'video' ? (
-          <video key={item.id} src={mediaUrl(item.id)} controls muted playsInline preload="metadata"
-            className="w-full rounded-xl border border-stone-200 bg-stone-950 dark:border-white/10" />
-        ) : (
-          <button key={item.id} type="button" aria-label={'Ouvrir ' + label(item.id)} onClick={() => open('view', item.id)}
-            className="relative block w-full min-w-0 overflow-hidden rounded-xl border border-stone-200 bg-stone-950 dark:border-white/10">
-            <img src={mediaUrl(item.id)} alt={label(item.id)} loading="lazy"
-              className={'block w-full ' + (expanded ? 'h-auto' : 'aspect-square object-cover')} />
-            {expanded && onlyImage && showAnnotations && <Overlay annotations={annotations(item.id)} />}
-          </button>
-        ))}
-      </div>
+
+      {layout === 'viewer' || items.length === 1 ? current && (
+        <>
+          {renderItem(current, true)}
+          {items.length > 1 && (
+            <>
+              <div className="flex items-center gap-1.5">
+                <button type="button" aria-label="Image précédente" disabled={index <= 0} onClick={() => setIndex(index - 1)}
+                  className="inline-flex size-6 shrink-0 items-center justify-center rounded-md border border-stone-200 disabled:opacity-35 dark:border-white/15"><ChevronLeft size={13} /></button>
+                <input type="range" min={0} max={items.length - 1} value={Math.min(index, items.length - 1)} aria-label="Parcourir les sorties"
+                  onChange={(e) => setIndex(+e.target.value)} className="min-w-0 flex-1 accent-[#7456F1]" />
+                <button type="button" aria-label="Image suivante" disabled={index >= items.length - 1} onClick={() => setIndex(index + 1)}
+                  className="inline-flex size-6 shrink-0 items-center justify-center rounded-md border border-stone-200 disabled:opacity-35 dark:border-white/15"><ChevronRight size={13} /></button>
+                <span className="shrink-0 text-[10px] font-medium tabular-nums text-stone-500 dark:text-stone-400">{Math.min(index, items.length - 1) + 1} / {items.length}</span>
+              </div>
+              <div className="flex gap-1.5 overflow-x-auto pb-1" onWheel={stop}>
+                {items.map((item, i) => (
+                  <button key={item.id} type="button" aria-label={'Afficher ' + label(item.id)} aria-current={i === index}
+                    onClick={() => setIndex(i)}
+                    className="relative size-12 shrink-0 overflow-hidden rounded-lg border-2 border-transparent bg-stone-900 aria-[current=true]:border-[#7456F1]">
+                    {item.kind === 'video'
+                      ? <video src={mediaUrl(item.id)} muted preload="metadata" className="size-full object-cover" />
+                      : <img src={mediaUrl(item.id)} alt="" loading="lazy" className="size-full object-cover" />}
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
+        </>
+      ) : (
+        <div className={'grid gap-2 ' + (nodeWidth(node) >= 560 ? 'grid-cols-3' : 'grid-cols-2')}>
+          {items.map((item, i) => renderItem(item, false, () => { setIndex(i); setLayout('viewer') }))}
+        </div>
+      )}
 
       {dialog && (
         <dialog ref={modal} aria-labelledby={'output-dialog-' + node.id}

@@ -50,10 +50,27 @@ export interface GenerateData {
   jobId?: string
   status?: JobStatus
   error?: string | null
+  /** The generation currently shown and fed downstream. */
   outputs?: OutputRef[]
+  /** Every successful generation of this node, oldest first. */
+  history?: Generation[]
 }
 
-export type OutputData = { width?: number; versions?: OutputRef[] }
+export interface Generation {
+  jobId: string
+  outputs: OutputRef[]
+}
+
+/**
+ * `received`: everything that reached this Sorties node, kept after its
+ * wires are removed. `dismissed`: items the user removed from it.
+ */
+export type OutputData = {
+  width?: number
+  versions?: OutputRef[]
+  received?: OutputRef[]
+  dismissed?: string[]
+}
 
 /** `width`: set when the user resized the node (default `NODE_WIDTH`). */
 type NodeBase = { id: string; label: string; position: Point; width?: number }
@@ -383,4 +400,62 @@ export function pruneEdges(graph: Graph, catalog: CatalogModel[]): Graph {
 
 export function updateNode(graph: Graph, nodeId: string, patch: (node: GraphNode) => GraphNode): Graph {
   return { ...graph, nodes: graph.nodes.map((n) => (n.id === nodeId ? patch(n) : n)) }
+}
+
+// --- Generation history and Sorties memory ------------------------------------
+
+/** Generations of a node, including outputs saved before history existed. */
+export function generationsOf(data: GenerateData): Generation[] {
+  const history = data.history ?? []
+  const current = data.outputs ?? []
+  if (current.length && !history.some((g) => g.outputs.some((o) => o.id === current[0].id))) {
+    return [...history, { jobId: data.jobId ?? 'previous', outputs: current }]
+  }
+  return history
+}
+
+/** Records a finished generation and makes it the current one. */
+export function recordGeneration(data: GenerateData, jobId: string, outputs: OutputRef[]): GenerateData {
+  if (outputs.length === 0) return data
+  const history = generationsOf(data).filter((g) => g.jobId !== jobId)
+  return { ...data, outputs, history: [...history, { jobId, outputs }] }
+}
+
+/** What a Sorties node receives from one upstream node. */
+function deliveredBy(node: GraphNode | undefined): OutputRef[] {
+  if (node?.type === 'generate') return generationsOf(node.data).flatMap((g) => g.outputs)
+  if ((node?.type === 'image' || node?.type === 'video') && node.data.mediaId) {
+    return [{ id: node.data.mediaId, kind: node.type }]
+  }
+  return []
+}
+
+/**
+ * Copies into each Sorties node every image wired to it so far, so results
+ * stay there when wires are removed. Returns `graph` itself when unchanged.
+ */
+export function syncOutputs(graph: Graph): Graph {
+  let changed = false
+  const byId = new Map(graph.nodes.map((n) => [n.id, n]))
+  const nodes = graph.nodes.map((node) => {
+    if (node.type !== 'output') return node
+    const known = new Set([...(node.data.received ?? []), ...(node.data.versions ?? [])].map((o) => o.id))
+    const dismissed = new Set(node.data.dismissed ?? [])
+    const incoming = graph.edges
+      .filter((e) => e.target === node.id)
+      .flatMap((e) => deliveredBy(byId.get(e.source)))
+      .filter((o) => !known.has(o.id) && !dismissed.has(o.id) && (known.add(o.id), true))
+    if (incoming.length === 0) return node
+    changed = true
+    return { ...node, data: { ...node.data, received: [...(node.data.received ?? []), ...incoming] } }
+  })
+  return changed ? { ...graph, nodes } : graph
+}
+
+/** Items a Sorties node shows: kept, still wired and VRL versions, oldest first. */
+export function outputItems(graph: Graph, node: Extract<GraphNode, { type: 'output' }>): OutputRef[] {
+  const dismissed = new Set(node.data.dismissed ?? [])
+  const wired = graph.edges.filter((e) => e.target === node.id).flatMap((e) => deliveredBy(graph.nodes.find((n) => n.id === e.source)))
+  const all = [...(node.data.received ?? []), ...wired, ...(node.data.versions ?? [])]
+  return [...new Map(all.filter((o) => !dismissed.has(o.id)).map((o) => [o.id, o])).values()]
 }
