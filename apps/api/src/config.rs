@@ -37,13 +37,20 @@ pub struct LlmConfig {
     pub base_url: String,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
+pub struct ResendConfig {
+    pub api_key: String,
+    pub from: String,
+}
+
+#[derive(Clone)]
 pub struct Config {
     pub app_env: AppEnv,
     pub addr: SocketAddr,
     pub database_url: String,
     /// Public URL of the frontend, used to build links sent to users (password reset).
     pub public_app_url: String,
+    pub resend: Option<ResendConfig>,
     pub session_ttl_hours: i64,
     pub cookie_secure: bool,
     pub cors_allowed_origins: Vec<String>,
@@ -149,6 +156,11 @@ impl Config {
         });
 
         let max_upload_mb: usize = parse_or("MAX_UPLOAD_MB", 50)?;
+        let resend = match (var("RESEND_API_KEY"), var("PASSWORD_RESET_FROM")) {
+            (Some(api_key), Some(from)) => Some(ResendConfig { api_key, from }),
+            (None, None) => None,
+            _ => bail!("RESEND_API_KEY and PASSWORD_RESET_FROM must be set together"),
+        };
 
         Ok(Self {
             app_env,
@@ -158,6 +170,7 @@ impl Config {
                 .unwrap_or_else(|| "http://127.0.0.1:5173".into())
                 .trim_end_matches('/')
                 .to_owned(),
+            resend,
             session_ttl_hours,
             cookie_secure: parse_or("COOKIE_SECURE", production)?,
             cors_allowed_origins,
@@ -187,6 +200,7 @@ impl Config {
             addr: "127.0.0.1:0".parse().unwrap(),
             database_url,
             public_app_url: "http://127.0.0.1:5173".into(),
+            resend: None,
             session_ttl_hours: 24,
             cookie_secure: false,
             cors_allowed_origins: vec!["http://127.0.0.1:5173".into()],

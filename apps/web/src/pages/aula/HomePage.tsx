@@ -1,15 +1,13 @@
 import { useState, type FormEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { Archive, Building2, ChevronRight, KeyRound, Plus, Users } from 'lucide-react'
+import { Archive, Building2, ChevronRight, GraduationCap, KeyRound, Plus, Users } from 'lucide-react'
 import { useAuth } from '../../context/AuthContext'
-import { createOrganization, joinClass, joinOrganization, listClasses, listOrganizations } from '../../api/education'
+import { createOrganization, joinClass, joinOrganization, type Classroom, type Organization } from '../../api/education'
 import { Badge, Button, Card, Empty, ErrorNote, Field, Loading, Modal, ROLE_LABELS, SectionTitle, useAction, useLoad } from './ui'
 
-export function HomePage() {
+export function HomePage({ classes, orgs }: { classes: ReturnType<typeof useLoad<Classroom[]>>; orgs: ReturnType<typeof useLoad<Organization[]>> }) {
   const { user } = useAuth()
   const navigate = useNavigate()
-  const classes = useLoad(() => listClasses(), [])
-  const orgs = useLoad(() => listOrganizations(), [])
   const [showArchived, setShowArchived] = useState(false)
 
   const [code, setCode] = useState('')
@@ -50,13 +48,13 @@ export function HomePage() {
 
   return (
     <div className="flex flex-col gap-10">
-      <section className="flex flex-col gap-2">
-        <p className="text-xs font-semibold uppercase tracking-wide text-stone-500">Aula · Espace éducatif</p>
-        <h1 className="text-4xl md:text-5xl font-semibold tracking-tighter">Bonjour {user?.displayName}</h1>
+      <section className="aula-highlight flex flex-col gap-2">
+        <span className="aula-label"><GraduationCap size={15} /> Tableau de bord</span>
+        <h1 className="text-3xl md:text-4xl font-semibold tracking-tighter">Bonjour {user?.displayName}</h1>
         <p className="text-stone-600 dark:text-stone-400 max-w-2xl">
           {teaching
-            ? 'Suivez vos classes, publiez des devoirs et corrigez les rendus de vos élèves.'
-            : 'Retrouvez vos classes, vos devoirs et les retours de vos enseignant·es.'}
+            ? 'Retrouvez vos classes, publiez vos cours et suivez les devoirs de vos élèves.'
+            : 'Retrouvez vos classes, reprenez vos cours et consultez vos devoirs.'}
         </p>
       </section>
 
@@ -108,7 +106,7 @@ export function HomePage() {
         )}
       </div>
 
-      <section>
+      <section id="classes" className="scroll-mt-24">
         <SectionTitle
           action={
             archivedCount > 0 && (
@@ -152,7 +150,7 @@ export function HomePage() {
         )}
       </section>
 
-      <section>
+      <section id="etablissements" className="scroll-mt-24">
         <SectionTitle>Mes établissements</SectionTitle>
         {orgs.loading && !orgs.data ? (
           <Loading />

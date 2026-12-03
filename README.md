@@ -107,7 +107,7 @@ epitaph/
 │   │       ├── api/                 # Clients HTTP de l’API (session par cookie)
 │   │       ├── components/          # Modales, sections de la landing
 │   │       ├── context/             # Session utilisateur
-│   │       ├── pages/               # Landing, atelier local, aperçus d’applications
+│   │       ├── pages/               # Landing, espace, studios, aperçus d’applications
 │   │       │   ├── graphlabs/       # Studio de workflows IA (nœuds)
 │   │       │   └── layer-studio/    # Éditeur d’images à calques (type Photopea)
 │   │       └── styles/              # Tokens et styles
@@ -300,7 +300,6 @@ Pages principales :
 | `/apps/layer`, `/apps/layer/studio` | Présentation et éditeur d’images à calques |
 | `/apps/aula`, `/apps/aula/espace` | Présentation et espace éducatif Aula (classes, devoirs, rendus) |
 | `/apps/forma`, `/apps/motion`, `/apps/campaign`, `/apps/orbit`, `/apps/collective` | Pages d’aperçu (applications pas encore construites) |
-| `/app` | Atelier et galerie de démonstration, fonctionnement local |
 | `/reset-password` | Réinitialisation du mot de passe (lien reçu par e-mail) |
 
 ## Déploiement
@@ -309,6 +308,8 @@ Le dossier [`deploy/`](deploy/) contient la pile de production pour un serveur u
 
 Sur le serveur (une fois) : installer Docker (`docker.io`, `docker-compose-v2`, `docker-buildx`), créer `/opt/epitaph` appartenant à l’utilisateur de déploiement, faire pointer le domaine vers son IP, puis créer `/opt/epitaph/.env` à partir de [`deploy/.env.example`](deploy/.env.example) avec des secrets générés par `openssl rand -hex 32`.
 
+Pour activer « Mot de passe oublié ? » en production, vérifier le domaine d’envoi dans Resend, puis renseigner `RESEND_API_KEY` et `PASSWORD_RESET_FROM` dans `/opt/epitaph/.env`. Utiliser un expéditeur du domaine vérifié, par exemple `Epitaph <no-reply@epitaph.fr>`. Le prochain déploiement prend en compte ces variables.
+
 Depuis un poste de développement (Git Bash), chaque mise en production :
 
 ```bash
@@ -316,6 +317,8 @@ deploy/deploy.sh user@serveur
 ```
 
 Le script envoie le code commité (`git archive`), reconstruit les images et redémarre les services ; la base, les médias et les certificats sont conservés dans des volumes Docker.
+
+**Déploiement automatique.** Le workflow GitHub Actions [`.github/workflows/ci-deploy.yml`](.github/workflows/ci-deploy.yml) vérifie chaque pull request et chaque push (`cargo fmt`, `cargo clippy`, `cargo test` avec PostgreSQL, `npm run build`). Un push sur `main`, donc aussi le merge d’une PR, est ensuite déployé avec `deploy/deploy.sh`, puis `https://epitaph.fr/health` est vérifié. Secrets du dépôt requis : `DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_SSH_KEY` (clé privée dont la clé publique est dans `~/.ssh/authorized_keys` de cet utilisateur sur le serveur) et `DEPLOY_KNOWN_HOSTS` (sortie de `ssh-keyscan -t ed25519 <hôte>`).
 
 **Sauvegardes.** Le timer systemd `epitaph-backup` (fichiers dans `deploy/`) lance chaque nuit vers 3 h 30 [`deploy/backup.sh`](deploy/backup.sh) : un dump PostgreSQL par jour dans `/opt/epitaph/backups/db` (14 jours conservés) et une copie incrémentale des médias dans `/opt/epitaph/backups/media`. Commandes utiles sur le serveur :
 
@@ -340,7 +343,6 @@ Ces sauvegardes restent sur le même serveur : il faut encore les copier ailleur
 
 **Avant une première mise en ligne**
 
-- Brancher un vrai service d’e-mail : aujourd’hui, le lien de réinitialisation est seulement écrit dans les logs, et uniquement en développement.
 - Permettre d’attribuer le rôle administrateur : la page `/admin` et le lien vers le système de design existent, mais aucun compte ne peut devenir administrateur.
 - Copie des sauvegardes hors du serveur (Backup Storage OVH ou autre stockage), supervision et alertes.
 - Limitation de débit partagée (Redis) si l’API tourne sur plusieurs instances.
@@ -358,7 +360,6 @@ Ces sauvegardes restent sur le même serveur : il faut encore les copier ailleur
 - GraphLabs : liens depuis la section GraphLabs de la landing vers `/apps/graphlabs`, suppression de workflows, nœud d’image importée.
 - Layer : groupes de calques, styles de calque (ombre, contour…), filtres (flou, netteté, bruit), import/export PSD, édition du texte directement sur le canevas ; la page `/apps/layer` doit renvoyer vers `/apps/layer/studio`.
 - Forma, Motion, Campaign, Orbit, Aula, Collective : applications à construire (seules les pages d’aperçu existent).
-- Atelier `/app` : documents et canevas encore stockés dans le navigateur (`localStorage`), à brancher sur l’API.
 
 **Éducation**
 

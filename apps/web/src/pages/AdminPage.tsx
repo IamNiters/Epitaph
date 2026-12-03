@@ -11,7 +11,7 @@ export function AdminPage() {
       <main>
         <div className="intro">
           <div><h1>Administration</h1></div>
-          <Link className="back-link" to="/app">Retour à l’atelier</Link>
+          <Link className="back-link" to="/espace">Retour à mon espace</Link>
         </div>
         {loading ? (
           <p role="status">Vérification de la session…</p>

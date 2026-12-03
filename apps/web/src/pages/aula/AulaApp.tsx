@@ -2,8 +2,9 @@
 // submissions, backed by the /api/v1 education endpoints.
 
 import { useEffect, useState } from 'react'
-import { Link, NavLink, Route, Routes, useMatch, useNavigate } from 'react-router-dom'
-import { GraduationCap, Loader2, LogOut, Moon, Sun } from 'lucide-react'
+import { Link, NavLink, Route, Routes, useLocation, useMatch, useNavigate } from 'react-router-dom'
+import { ChevronRight, GraduationCap, Loader2, LogOut, Moon, Sun } from 'lucide-react'
+import { getAssignment, listClasses, listOrganizations } from '../../api/education'
 import { AuthModal } from '../../components/AuthModal'
 import { useAuth } from '../../context/AuthContext'
 import { useTheme } from '../graphlabs/useTheme'
@@ -12,26 +13,46 @@ import { ClassPage } from './ClassPage'
 import { CoursePage } from './CoursePage'
 import { HomePage } from './HomePage'
 import { OrganizationPage } from './OrganizationPage'
-import { Button } from './ui'
+import { aulaHome, WorkspaceNav } from './WorkspaceNav'
+import { Button, useLoad } from './ui'
+import './workspace.css'
 
 export function AulaApp() {
   const { user, loading, signOut } = useAuth()
   const [theme, toggleTheme] = useTheme()
   const [authMode, setAuthMode] = useState<'login' | 'register' | null>(null)
   const navigate = useNavigate()
+  const { pathname, hash } = useLocation()
   const reading = useMatch('/apps/aula/espace/classes/:id/cours/:courseId/*')
+  const classRoute = useMatch('/apps/aula/espace/classes/:id/*')
+  const orgRoute = useMatch('/apps/aula/espace/organisations/:id')
+  const assignment = useMatch('/apps/aula/espace/devoirs/:id')
+  const assignmentId = assignment?.params.id
+  const assignmentDetail = useLoad(() => user && assignmentId ? getAssignment(assignmentId) : Promise.resolve(null), [user?.id, assignmentId])
+  const selectedClass = classRoute?.params.id ?? (assignmentId && assignmentDetail.data?.id === assignmentId ? assignmentDetail.data.classId : undefined)
+  const contextRoute = classRoute?.params.id ?? orgRoute?.params.id ?? assignmentId
+  const classes = useLoad(() => user ? listClasses() : Promise.resolve([]), [user?.id, contextRoute])
+  const organizations = useLoad(() => user ? listOrganizations() : Promise.resolve([]), [user?.id, contextRoute])
+  const classroom = classes.data?.find(item => item.id === selectedClass)
+  const organization = organizations.data?.find(item => item.id === orgRoute?.params.id)
 
   useEffect(() => {
     document.title = 'Aula — EPITAPH STUDIOS'
   }, [])
 
+  useEffect(() => {
+    if (!hash) window.scrollTo(0, 0)
+    if (hash === '#classes' || hash === '#etablissements') document.getElementById(hash.slice(1))?.scrollIntoView()
+  }, [pathname, hash])
+
   return (
-    <div data-theme={theme} className="epitaph-landing min-h-dvh flex flex-col">
-      <header className="sticky top-0 z-40 border-b border-stone-200/80 dark:border-white/10 bg-[var(--bg-color)]/85 backdrop-blur-md">
-        <div className="mx-auto max-w-6xl flex items-center justify-between gap-3 px-4 md:px-6 h-14">
+    <div data-theme={theme} className={`epitaph-landing aula-canvas${reading ? ' aula-canvas-reader' : ''}`}>
+      <div className="aula-window">
+      <header className="aula-topbar">
+        <div className="aula-topbar-inner">
           <div className="flex items-center gap-3 min-w-0">
-            <Link to="/" className="text-xs font-semibold uppercase tracking-tighter text-stone-900 dark:text-stone-100 hidden sm:inline">
-              Epitaph
+            <Link to="/espace" className="aula-studios-link hidden sm:inline">
+              EPITAPH
             </Link>
             <NavLink
               to="/apps/aula/espace"
@@ -40,6 +61,7 @@ export function AulaApp() {
             >
               <GraduationCap size={13} /> Aula
             </NavLink>
+            <span className="aula-location"><ChevronRight size={14} /> {classroom?.name ?? organization?.name ?? (assignment ? 'Devoir' : 'Espace éducatif')}</span>
           </div>
           <div className="flex items-center gap-2">
             {user && <span className="hidden md:inline text-xs text-stone-500 dark:text-stone-400 truncate max-w-48">{user.displayName}</span>}
@@ -66,7 +88,9 @@ export function AulaApp() {
         </div>
       </header>
 
-      <main className={`flex-1 w-full mx-auto px-4 md:px-6 py-8 ${reading ? 'max-w-[1440px]' : 'max-w-6xl'}`}>
+      <div className={user && !reading ? 'aula-workspace-grid' : 'aula-single'}>
+      {user && !reading && <WorkspaceNav user={user} classes={classes.data ?? []} organizations={organizations.data ?? []} classId={selectedClass} assignment={Boolean(assignmentId)} />}
+      <main className={reading && user ? 'aula-main aula-main-reader' : 'aula-main'}>
         {loading ? (
           <p role="status" className="flex items-center gap-2 text-sm text-stone-500">
             <Loader2 size={16} className="animate-spin" /> Vérification de la session…
@@ -75,16 +99,18 @@ export function AulaApp() {
           <SignInGate onSignIn={() => setAuthMode('login')} onSignUp={() => setAuthMode('register')} />
         ) : (
           <Routes>
-            <Route index element={<HomePage />} />
+            <Route index element={<HomePage classes={classes} orgs={organizations} />} />
             <Route path="organisations/:id" element={<OrganizationPage />} />
             <Route path="classes/:id" element={<ClassPage />} />
             <Route path="classes/:id/cours/:courseId" element={<CoursePage />} />
             <Route path="classes/:id/cours/:courseId/lecons/:lessonId" element={<CoursePage />} />
-            <Route path="devoirs/:id" element={<AssignmentPage />} />
-            <Route path="*" element={<HomePage />} />
+            <Route path="devoirs/:id" element={<AssignmentPage assignment={assignmentDetail} />} />
+            <Route path="*" element={<HomePage classes={classes} orgs={organizations} />} />
           </Routes>
         )}
       </main>
+      </div>
+      </div>
 
       <AuthModal
         open={authMode !== null}
@@ -92,10 +118,6 @@ export function AulaApp() {
         initialRole="student"
         onClose={() => setAuthMode(null)}
         onSuccess={() => setAuthMode(null)}
-        onContinueLocal={() => {
-          setAuthMode(null)
-          navigate('/app')
-        }}
       />
     </div>
   )

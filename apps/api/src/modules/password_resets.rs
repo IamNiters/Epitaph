@@ -1,5 +1,5 @@
 use chrono::{Duration, Utc};
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
 use crate::error::AppResult;
@@ -30,7 +30,7 @@ pub async fn create(db: &PgPool, user_id: Uuid, token_hash: &str) -> AppResult<(
 }
 
 /// Marks the token as used and returns its user, if valid. Single use.
-pub async fn consume(db: &PgPool, token_hash: &str) -> AppResult<Option<Uuid>> {
+pub async fn consume(db: &mut PgConnection, token_hash: &str) -> AppResult<Option<Uuid>> {
     Ok(sqlx::query_scalar(
         "UPDATE password_reset_tokens SET used_at = now()
          WHERE token_hash = $1 AND used_at IS NULL AND expires_at > now()

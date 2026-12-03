@@ -1,12 +1,16 @@
-import type { PointerEvent as ReactPointerEvent } from 'react'
-import { AlertCircle, Film, Image as ImageIcon, Inbox, Loader2, Play, Settings, Type, Wand2, X } from 'lucide-react'
-import { mediaUrl, type CatalogModel } from '../../api/studio'
+import { useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
+import { AlertCircle, Film, Image as ImageIcon, ImagePlus, Inbox, Loader2, Play, Settings, SlidersHorizontal, Type, Upload, Wand2, X } from 'lucide-react'
+import { KieModelBrowser, MODEL_OPTION_LABELS } from './KieModelBrowser'
+import { clampOutputWidth, OutputMedia } from './OutputMedia'
+import { mediaUrl, type CatalogModel, type Media } from '../../api/studio'
 import {
-  NODE_WIDTH,
+  nodeWidth,
   PORT_COLORS,
   PORT_GAP,
   PORT_TOP,
+  generationInputError,
   inputPorts,
+  mediaForInput,
   outputPorts,
   promptFor,
   type GenerateData,
@@ -33,12 +37,21 @@ interface NodeCardProps {
   onDragStart: (event: ReactPointerEvent) => void
   onPortDown: (event: ReactPointerEvent, grab: PortGrab) => void
   onChange: (node: GraphNode) => void
+  onAddMediaReference?: (handle: string) => void
   onRun: () => void
   onOpenSettings?: () => void
+  /** Shown instead of the run button when generation is not possible (e.g. demo). */
+  blockedReason?: string
+  /** The user's library (absent in the demo). */
+  media?: Media[]
+  /** Uploads a file to the current project and returns the new media. */
+  onUploadMedia?: (file: File) => Promise<Media | null>
+  account?: string
+  onSaveOutputVersion?: (file: File) => Promise<Media | null>
   onDelete: () => void
 }
 
-const KIND_ICON = { prompt: Type, image: ImageIcon, video: Film, upscale: Wand2, output: Inbox }
+const KIND_ICON = { prompt: Type, media: ImagePlus, image: ImageIcon, video: Film, upscale: Wand2, output: Inbox }
 
 const fieldClass =
   'w-full rounded-xl border border-stone-200/80 dark:border-white/10 bg-stone-50/90 dark:bg-white/[0.04] px-2.5 py-2 text-xs text-stone-800 dark:text-stone-100 outline-none focus:border-[#C8B5F5]'
@@ -51,11 +64,15 @@ export function NodeCard(props: NodeCardProps) {
     props
   const inputs = inputPorts(node, catalog)
   const outputs = outputPorts(node)
-  const iconKey = node.type === 'generate' ? node.data.kind : node.type
+  const iconKey = node.type === 'generate' ? node.data.kind : node.type === 'image' ? 'media' : node.type
   const Icon = KIND_ICON[iconKey]
   const accent =
     node.type === 'prompt'
       ? PORT_COLORS.prompt
+      : node.type === 'image'
+        ? PORT_COLORS.image
+        : node.type === 'video'
+          ? PORT_COLORS.video
       : node.type === 'generate'
         ? PORT_COLORS[node.data.kind === 'video' ? 'video' : 'image']
         : '#F5D99A'
@@ -65,7 +82,7 @@ export function NodeCard(props: NodeCardProps) {
     <div
       data-node-id={node.id}
       className="absolute select-none"
-      style={{ left: node.position.x, top: node.position.y, width: NODE_WIDTH }}
+      style={{ left: node.position.x, top: node.position.y, width: nodeWidth(node) }}
       onPointerDown={(e) => {
         stop(e)
         onSelect()
@@ -109,8 +126,9 @@ export function NodeCard(props: NodeCardProps) {
 
         <div className="p-3.5">
           {node.type === 'prompt' && <PromptBody {...props} node={node} />}
+          {(node.type === 'image' || node.type === 'video') && <MediaBody {...props} node={node} />}
           {node.type === 'generate' && <GenerateBody {...props} node={node} graph={graph} />}
-          {node.type === 'output' && <OutputBody node={node} graph={graph} />}
+          {node.type === 'output' && <OutputBody {...props} node={node} />}
         </div>
 
         {inputs.map((port, i) => (
@@ -187,6 +205,109 @@ function PortHandle({
   )
 }
 
+function MediaBody({ node, media, onUploadMedia, onChange }: NodeCardProps & { node: Extract<GraphNode, { type: 'image' | 'video' }> }) {
+  const [picking, setPicking] = useState(false)
+  const [uploading, setUploading] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const fileRef = useRef<HTMLInputElement>(null)
+  const isVideo = node.type === 'video'
+  const items = (media ?? []).filter((m) => m.kind === node.type &&
+    (!isVideo || ['video/mp4', 'video/quicktime'].includes(m.contentType)))
+  const choose = (m: Media) => {
+    onChange({ ...node, data: { mediaId: m.id, name: m.originalFilename } })
+    setPicking(false)
+  }
+
+  if (!media || !onUploadMedia) {
+    return (
+      <div className="h-28 rounded-xl border border-dashed border-stone-300/80 dark:border-white/15 flex items-center justify-center text-center px-4 text-[11px] text-stone-400">
+        Connectez-vous pour utiliser vos médias (galerie ou import).
+      </div>
+    )
+  }
+
+  return (
+    <div className="flex flex-col gap-2" onPointerDown={stop}>
+      {node.data.mediaId ? isVideo ? (
+        <video src={mediaUrl(node.data.mediaId)} controls playsInline preload="metadata" className="w-full aspect-video rounded-xl bg-stone-900" />
+      ) : (
+        <img
+          src={mediaUrl(node.data.mediaId)}
+          alt={node.data.name ?? 'Image d’entrée'}
+          className="w-full aspect-video object-cover rounded-xl border border-stone-200/70 dark:border-white/10 bg-stone-100"
+        />
+      ) : (
+        <div className="h-24 rounded-xl border border-dashed border-stone-300/80 dark:border-white/15 flex items-center justify-center text-center px-4 text-[11px] text-stone-400">
+          {isVideo ? 'Choisissez ou importez une vidéo MP4 ou MOV.' : 'Choisissez une image de votre galerie ou importez-en une.'}
+        </div>
+      )}
+      {node.data.name && <p className="text-[10px] text-stone-500 truncate">{node.data.name}</p>}
+      <div className="flex gap-1.5">
+        <button
+          type="button"
+          onClick={() => setPicking((p) => !p)}
+          className="flex-1 inline-flex items-center justify-center gap-1 rounded-lg border border-stone-200 dark:border-white/10 px-2 py-1.5 text-[11px] font-medium hover:bg-stone-50 dark:hover:bg-white/5"
+        >
+          <ImageIcon size={12} /> Galerie
+        </button>
+        <button
+          type="button"
+          disabled={uploading}
+          onClick={() => fileRef.current?.click()}
+          className="flex-1 inline-flex items-center justify-center gap-1 rounded-lg border border-stone-200 dark:border-white/10 px-2 py-1.5 text-[11px] font-medium hover:bg-stone-50 dark:hover:bg-white/5 disabled:opacity-50"
+        >
+          {uploading ? <Loader2 size={12} className="animate-spin" /> : <Upload size={12} />} Importer
+        </button>
+        <input
+          ref={fileRef}
+          type="file"
+          accept={isVideo ? 'video/mp4,video/quicktime,.mov,.mp4' : 'image/png,image/jpeg,image/webp'}
+          className="hidden"
+          onChange={async (e) => {
+            const file = e.target.files?.[0]
+            e.target.value = ''
+            if (!file) return
+            setUploading(true)
+            setError(null)
+            try {
+              const created = await onUploadMedia(file)
+              if (created) choose(created)
+            } catch (err) {
+              setError(err instanceof Error ? err.message : 'Import impossible.')
+            } finally {
+              setUploading(false)
+            }
+          }}
+        />
+      </div>
+      {error && <p className="text-[10px] text-red-600">{error}</p>}
+      {picking && (
+        <div className="max-h-40 overflow-y-auto grid grid-cols-3 gap-1.5 rounded-xl border border-stone-200 dark:border-white/10 p-1.5" onWheel={stop}>
+          {items.length === 0 ? (
+            <p className="col-span-3 text-[10px] text-stone-400 text-center py-3">Aucun média compatible dans votre galerie.</p>
+          ) : (
+            items.map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                onClick={() => choose(m)}
+                title={m.originalFilename}
+                className={`rounded-lg overflow-hidden border ${m.id === node.data.mediaId ? 'border-[#7456F1] ring-1 ring-[#7456F1]' : 'border-transparent'}`}
+              >
+                {isVideo ? (
+                  <span className="flex items-center gap-1 p-1 text-[10px]"><Film size={12} className="shrink-0" /><span className="truncate">{m.originalFilename}</span></span>
+                ) : (
+                  <img src={mediaUrl(m.id)} alt={m.originalFilename} loading="lazy" className="w-full aspect-square object-cover" />
+                )}
+              </button>
+            ))
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
 function StatusDot({ data }: { data: GenerateData }) {
   const cls =
     data.status === 'running' || data.status === 'queued'
@@ -222,22 +343,42 @@ function GenerateBody({
   graph,
   catalog,
   onChange,
+  onAddMediaReference,
   onRun,
   onOpenSettings,
+  blockedReason,
 }: NodeCardProps & { node: Extract<GraphNode, { type: 'generate' }> }) {
   const models = catalog.filter((m) => m.kind === node.data.kind)
+  const [browse, setBrowse] = useState(false)
   const model = catalog.find((m) => m.id === node.data.model)
   const running = node.data.status === 'running' || node.data.status === 'queued'
   const prompt = promptFor(graph, node.id)
-  const blocker = !model
-    ? 'Choisissez un modèle dans Paramètres.'
+  const mediaPorts = model ? inputPorts(node, catalog).filter((port) => port.type !== 'prompt') : []
+  const inputError = model && generationInputError(graph, node.id, model)
+  const referenceVariantId = model?.id === 'flux-3/klein-text-to-image'
+    ? 'flux-3/klein-edit-image'
+    : model?.id === 'minimax-h3/text-to-image'
+      ? 'minimax-h3/image-edit'
+      : model?.id.replace(/text-to-(image|video)$/, 'image-to-$1')
+  const referenceVariant = referenceVariantId !== model?.id
+    ? models.find((item) => item.id === referenceVariantId && item.available && item.imageInputs.max > 0)
+    : undefined
+  const modelTip = (item: CatalogModel) => {
+    const { min, max } = item.imageInputs
+    const inputs = max === 0 ? 'Entrée texte seule.' : `Images en entrée : ${min === max ? max : `${min} à ${max}`}.`
+    return `${item.description} ${inputs}`
+  }
+  const blocker = blockedReason
+    ? blockedReason
+    : !model
+    ? 'Choisissez un modèle.'
     : !model.available
-      ? 'Génération indisponible : aucun fournisseur IA n’est configuré sur le serveur.'
+      ? 'Ce modèle n’est pas disponible pour le moment.'
       : model.promptRequired && !prompt?.trim()
         ? 'Branchez un nœud TEXT rempli sur l’entrée Prompt.'
-        : model.options.some((o) => o.required && !node.data.options[o.name]?.trim())
+        : inputError ?? (model.options.some((o) => o.required && !node.data.options[o.name]?.trim())
           ? 'Renseignez les options obligatoires.'
-          : null
+          : null)
 
   function setModel(id: string) {
     const next = catalog.find((m) => m.id === id)
@@ -251,57 +392,104 @@ function GenerateBody({
 
   return (
     <div className="flex flex-col gap-2.5">
-      {onOpenSettings ? (
-        <div className="flex items-center justify-between gap-2 rounded-xl border border-stone-200/80 dark:border-white/10 bg-stone-50/90 dark:bg-white/[0.04] px-2.5 py-1.5">
-          <div className="min-w-0">
-            <div className="text-[9px] font-semibold uppercase tracking-wider text-stone-400">
-              Modèle actif
-            </div>
-            <div className="text-xs font-medium text-stone-800 dark:text-stone-100 truncate">
-              {model ? model.label : 'Non configuré'}
-            </div>
-          </div>
+      <div className="flex items-center gap-1.5">
+        <button
+          type="button"
+          aria-haspopup="dialog"
+          title={model && modelTip(model)}
+          disabled={running}
+          onPointerDown={stop}
+          onClick={() => setBrowse(true)}
+          className={`${fieldClass} min-w-0 flex-1 flex items-center justify-between gap-1.5 text-left disabled:opacity-60`}
+        >
+          <span className="truncate">{model?.label ?? 'Choisir un modèle…'}</span>
+          <SlidersHorizontal size={13} className="shrink-0" />
+        </button>
+        {browse && (
+          <KieModelBrowser models={models} selectedId={node.data.model}
+            initialTask={node.data.kind === 'upscale' ? 'Image Upscale' : ''}
+            onClose={() => setBrowse(false)} onSelect={(id) => {
+              if (id !== node.data.model) setModel(id)
+              setBrowse(false)
+            }} />
+        )}
+        {onOpenSettings && (
           <button
             type="button"
             onPointerDown={stop}
             onClick={onOpenSettings}
-            title="Changer le modèle dans Paramètres"
-            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-medium text-stone-500 hover:text-stone-900 dark:hover:text-white hover:bg-stone-200/60 dark:hover:bg-white/10 shrink-0"
+            title="Modèles par défaut"
+            aria-label="Paramètres des modèles par défaut"
+            className="shrink-0 rounded-lg p-2 text-stone-500 hover:bg-stone-200/60 dark:hover:bg-white/10"
           >
-            <Settings size={11} /> Paramètres
+            <Settings size={13} />
           </button>
-        </div>
-      ) : (
-        <select
-          aria-label="Modèle"
-          value={node.data.model}
-          onPointerDown={stop}
-          onChange={(e) => setModel(e.target.value)}
-          className={fieldClass}
-        >
-          {!model && <option value="">Choisir un modèle…</option>}
-          {models.map((m) => (
-            <option key={m.id} value={m.id}>
-              {m.label}
-              {m.available ? '' : ' (indisponible)'}
-            </option>
-          ))}
-        </select>
+        )}
+      </div>
+
+      {referenceVariant && (
+        <button type="button" onPointerDown={stop} onClick={() => setModel(referenceVariant.id)} disabled={running}
+          className="self-start text-left text-[11px] font-medium text-violet-700 underline dark:text-violet-300 disabled:opacity-50">
+          Passer au mode avec image de référence
+        </button>
       )}
+      {mediaPorts.map((port) => {
+        const kind = port.type === 'video' ? 'video' : 'image'
+        const ids = mediaForInput(graph, node.id, port.id, kind)
+        const connections = graph.edges.filter((edge) => edge.target === node.id && edge.targetHandle === port.id).length
+        return (
+          <div key={port.id} className="flex flex-col gap-1.5">
+            <div className="flex items-center justify-between gap-2 text-[11px] text-stone-500 dark:text-stone-400">
+              <span>{port.label}</span>
+              <span>{ids.length} / {port.max}</span>
+            </div>
+            {kind === 'image' && ids.length > 0 && (
+              <div className="grid grid-cols-6 gap-1">
+                {ids.map((id, index) => (
+                  <img
+                    key={`${id}-${index}`}
+                    src={mediaUrl(id)}
+                    alt={`${port.label} ${index + 1}`}
+                    className="aspect-square w-full rounded-md object-cover"
+                  />
+                ))}
+              </div>
+            )}
+            {kind === 'video' && ids[0] && (
+              <video src={mediaUrl(ids[0])} muted playsInline preload="metadata" aria-label={port.label} className="w-24 rounded-md bg-stone-900" />
+            )}
+            {onAddMediaReference && connections < (port.max ?? 1) && (
+              <button
+                type="button"
+                onPointerDown={stop}
+                onClick={() => onAddMediaReference(port.id)}
+                disabled={running}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-stone-200 px-2 py-1.5 text-left text-[11px] font-medium hover:bg-stone-50 disabled:opacity-50 dark:border-white/10 dark:hover:bg-white/5"
+              >
+                {kind === 'video' ? <Film size={13} /> : <ImagePlus size={13} />}
+                {port.id === 'images' && !model?.frameInputs
+                  ? (model?.kind === 'upscale' ? 'Ajouter une image' : 'Ajouter une image de référence')
+                  : `Ajouter une ${port.label.toLowerCase()}`}
+              </button>
+            )}
+          </div>
+        )
+      })}
 
       {model && model.options.length > 0 && (
         <div className="grid grid-cols-2 gap-2">
           {model.options.map((opt) => (
             <label
               key={opt.name}
+              title={OPTION_HINTS[opt.name]}
               className={`flex flex-col gap-1 text-[10px] font-semibold uppercase tracking-wider text-stone-400 ${
                 opt.values ? '' : 'col-span-2'
               }`}
             >
-              {OPTION_LABELS[opt.name] ?? opt.name}
+              {MODEL_OPTION_LABELS[opt.name] ?? opt.name}
               {opt.values ? (
                 <select
-                  value={node.data.options[opt.name] ?? ''}
+                  value={node.data.options[opt.name] || opt.default || ''}
                   onPointerDown={stop}
                   onChange={(e) =>
                     onChange({
@@ -313,7 +501,7 @@ function GenerateBody({
                 >
                   {opt.values.map((v) => (
                     <option key={v} value={v}>
-                      {v}
+                      {opt.name === 'sound' ? (v === 'true' ? 'Avec audio' : 'Sans audio') : v}
                     </option>
                   ))}
                 </select>
@@ -366,13 +554,14 @@ function GenerateBody({
   )
 }
 
-const OPTION_LABELS: Record<string, string> = {
-  aspectRatio: 'Format',
-  outputFormat: 'Fichier',
-  duration: 'Durée (s)',
-  resolution: 'Résolution',
-  imageUrl: 'Image source',
-  upscaleFactor: 'Facteur',
+const OPTION_HINTS: Record<string, string> = {
+  aspectRatio: 'Rapport largeur / hauteur de la sortie.',
+  outputFormat: 'Type de fichier de l’image générée.',
+  background: 'Fond opaque, transparent ou choisi par le modèle.',
+  resolution: 'Définition de la sortie.',
+  duration: 'Longueur de la vidéo en secondes.',
+  sound: 'Génère une piste audio avec la vidéo.',
+  upscaleFactor: 'Facteur d’agrandissement de l’image.',
 }
 
 function Preview({ data, running }: { data: GenerateData; running: boolean }) {
@@ -427,13 +616,22 @@ export function MediaGrid({ items }: { items: OutputRef[] }) {
   )
 }
 
-function OutputBody({ node, graph }: { node: Extract<GraphNode, { type: 'output' }>; graph: Graph }) {
-  const items = graph.edges
+function OutputBody({ node, graph, media, account, onChange, onSaveOutputVersion }: NodeCardProps & { node: Extract<GraphNode, { type: 'output' }> }) {
+  const linked = graph.edges
     .filter((e) => e.target === node.id)
     .map((e) => graph.nodes.find((n) => n.id === e.source))
-    .flatMap((n) => (n?.type === 'generate' ? (n.data.outputs ?? []) : []))
+    .flatMap((n): OutputRef[] => {
+      if (n?.type === 'generate') return n.data.outputs ?? []
+      if ((n?.type === 'image' || n?.type === 'video') && n.data.mediaId) {
+        return [{ id: n.data.mediaId, kind: n.type }]
+      }
+      return []
+    })
+  const items = [...new Map([...linked, ...(node.data.versions ?? [])].map((item) => [item.id, item])).values()]
   return items.length > 0 ? (
-    <MediaGrid items={items} />
+    <OutputMedia node={node} items={items} media={media} account={account} zoom={graph.viewport.zoom}
+      onResize={(width) => onChange({ ...node, data: { ...node.data, width: clampOutputWidth(width) } })}
+      onSaveVersion={onSaveOutputVersion} />
   ) : (
     <div className="h-28 rounded-xl border border-dashed border-stone-300/80 dark:border-white/15 flex items-center justify-center text-center px-4 text-[11px] text-stone-400">
       Branchez des générateurs : leurs résultats se rassemblent ici.

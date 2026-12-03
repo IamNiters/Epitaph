@@ -35,13 +35,15 @@ const PNG: &[u8] = &[
 
 #[derive(Default)]
 struct CaptureMailer {
-    last_link: Mutex<Option<String>>,
+    last_message: Mutex<Option<(String, String)>>,
+    delivered: tokio::sync::Notify,
 }
 
 #[async_trait]
 impl Mailer for CaptureMailer {
-    async fn send_password_reset(&self, _to: &str, link: &str) -> anyhow::Result<()> {
-        *self.last_link.lock().unwrap() = Some(link.to_owned());
+    async fn send_password_reset(&self, to: &str, link: &str) -> anyhow::Result<()> {
+        *self.last_message.lock().unwrap() = Some((to.to_owned(), link.to_owned()));
+        self.delivered.notify_one();
         Ok(())
     }
 }
@@ -52,6 +54,8 @@ struct FakeProvider {
     submitted: Mutex<Vec<String>>,
     /// API keys used for each submission, in order.
     keys: Mutex<Vec<String>>,
+    /// Input image URLs of each submission.
+    images: Mutex<Vec<Vec<String>>>,
 }
 
 impl FakeProvider {
@@ -60,6 +64,7 @@ impl FakeProvider {
             outcome: Mutex::new(None),
             submitted: Mutex::new(vec![]),
             keys: Mutex::new(vec![]),
+            images: Mutex::new(vec![]),
         })
     }
     fn finish_with(&self, state: TaskState) {
@@ -81,6 +86,7 @@ impl GenerationProvider for FakeProvider {
         request: &GenerationRequest,
     ) -> Result<String, ProviderError> {
         self.keys.lock().unwrap().push(api_key.to_owned());
+        self.images.lock().unwrap().push(request.image_urls.clone());
         if request.prompt.contains("insufficient") {
             return Err(ProviderError::InsufficientCredits);
         }
@@ -362,14 +368,16 @@ async fn password_change_and_reset_revoke_sessions(db: PgPool) {
             )
             .await;
         assert_eq!(res.status, StatusCode::ACCEPTED);
+        assert_eq!(res.json(), json!({"status": "accepted"}));
     }
-    let link = app
-        .mailer
-        .last_link
-        .lock()
-        .unwrap()
-        .clone()
-        .expect("reset link sent");
+    tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        app.mailer.delivered.notified(),
+    )
+    .await
+    .expect("reset email was sent");
+    let (to, link) = app.mailer.last_message.lock().unwrap().take().unwrap();
+    assert_eq!(to, "bob@example.com");
     assert!(link.starts_with("http://127.0.0.1:5173/reset-password?token="));
     let token = link.split("token=").nth(1).unwrap().to_owned();
 
@@ -1034,6 +1042,29 @@ async fn workflows_are_saved_per_project(db: PgPool) {
         )
         .await
         .status,
+        StatusCode::NOT_FOUND
+    );
+
+    let wf_url = format!("{base}/{wf}");
+    assert_eq!(
+        app.call(Method::DELETE, &wf_url, Some(&eve), None)
+            .await
+            .status,
+        StatusCode::NOT_FOUND,
+        "another account cannot delete the workflow"
+    );
+    assert_eq!(
+        app.call(Method::DELETE, &wf_url, Some(&alice), None)
+            .await
+            .status,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(app.get(&wf_url, &alice).await.status, StatusCode::NOT_FOUND);
+    assert_eq!(app.get(&base, &alice).await.json(), json!([]));
+    assert_eq!(
+        app.call(Method::DELETE, &wf_url, Some(&alice), None)
+            .await
+            .status,
         StatusCode::NOT_FOUND
     );
 }
@@ -1809,4 +1840,76 @@ async fn site_admin_sees_every_media(db: PgPool) {
         .await
         .json();
     assert!(videos.as_array().unwrap().is_empty());
+}
+
+#[sqlx::test]
+async fn input_images_are_sent_as_signed_temporary_links(db: PgPool) {
+    let fake = FakeProvider::new();
+    let app = spawn_app(db, Some(fake.clone()), |c| {
+        c.public_app_url = "https://epitaph.test".into()
+    })
+    .await;
+    let alice = app.signup("img-alice@example.com").await;
+    let bob = app.signup("img-bob@example.com").await;
+    app.call(
+        Method::PUT,
+        "/api/v1/billing/keys/me",
+        Some(&alice),
+        Some(json!({"apiKey": "kie-alice"})),
+    )
+    .await;
+    let project = app.project(&alice, "Refs").await;
+    let image = id(&app.upload(&alice, &project, "image/png", PNG).await.json());
+    let bob_project = app.project(&bob, "Bob").await;
+    let bob_image = id(&app
+        .upload(&bob, &bob_project, "image/png", PNG)
+        .await
+        .json());
+
+    let generate = |model: &str, ids: Vec<&str>| {
+        app.post(
+            "/api/v1/generations",
+            &alice,
+            json!({"model": model, "prompt": "en aquarelle", "projectId": project, "inputMediaIds": ids}),
+        )
+    };
+    // Upscaling needs exactly one image; Flux takes at most one.
+    assert_eq!(
+        generate("image-upscale", vec![]).await.status,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    assert_eq!(
+        generate("flux-kontext-pro", vec![&image, &image])
+            .await
+            .status,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    // Someone else's media cannot be used.
+    assert_eq!(
+        generate("flux-kontext-pro", vec![&bob_image]).await.status,
+        StatusCode::NOT_FOUND
+    );
+
+    let job = generate("flux-kontext-pro", vec![&image]).await;
+    assert_eq!(job.status, StatusCode::ACCEPTED, "{:?}", job.json());
+    assert_eq!(job.json()["options"]["inputMediaIds"], image.as_str());
+    let url = fake.images.lock().unwrap()[0][0].clone();
+    let prefix = format!("https://epitaph.test/api/v1/public/media/{image}?exp=");
+    assert!(url.starts_with(&prefix), "{url}");
+
+    // The provider can fetch the link without a session; tampering fails.
+    let path = url.trim_start_matches("https://epitaph.test");
+    let fetched = app.call(Method::GET, path, None, None).await;
+    assert_eq!(fetched.status, StatusCode::OK);
+    assert_eq!(fetched.bytes, PNG);
+    let tampered = path.replace(&image, &bob_image);
+    assert_eq!(
+        app.call(Method::GET, &tampered, None, None).await.status,
+        StatusCode::NOT_FOUND
+    );
+    let unsigned = format!("/api/v1/public/media/{image}?exp=9999999999&sig=00");
+    assert_eq!(
+        app.call(Method::GET, &unsigned, None, None).await.status,
+        StatusCode::NOT_FOUND
+    );
 }

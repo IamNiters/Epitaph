@@ -155,13 +155,6 @@ export function HubPage({ view = 'apps' }: { view?: 'apps' | 'settings' }) {
                 ))}
               </div>
             </section>
-
-            <p className="text-sm text-stone-500">
-              Envie d’essayer sans rien enregistrer ?{' '}
-              <Link to="/app" className="underline underline-offset-2 hover:text-stone-900 dark:hover:text-stone-100">
-                Ouvrir l’atelier en mode local
-              </Link>
-            </p>
             </>
             )}
           </>
@@ -173,10 +166,6 @@ export function HubPage({ view = 'apps' }: { view?: 'apps' | 'settings' }) {
         initialMode="login"
         onClose={() => setAuthOpen(false)}
         onSuccess={() => setAuthOpen(false)}
-        onContinueLocal={() => {
-          setAuthOpen(false)
-          navigate('/app')
-        }}
       />
     </div>
   )

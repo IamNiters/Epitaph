@@ -92,10 +92,56 @@ export interface CatalogModel {
   available: boolean
   /** Expected KIE credits with default options. */
   creditsEstimate: number
+  resolutionCredits?: Record<string, number>
+  marketSlug?: string
+  /** Number of input images the model takes (0 / 0: none). */
+  imageInputs: { min: number; max: number }
+  frameInputs?: number
+  requiresReferenceVideo?: boolean
 }
 
 export const fetchCatalog = () =>
   apiRequest<{ provider: string; models: CatalogModel[] }>('/catalog/models')
+
+export interface KieMarketModel {
+  slug: string
+  name: string
+  provider: string
+  description: string
+  tasks: string[]
+  coverUrl: string | null
+  listedAt: number | null
+  startingPriceUsd: number | null
+}
+
+export interface KieMarketParameter {
+  name: string
+  description: string
+  kind: string
+  required: boolean
+  choices: string[]
+  defaultValue: string | null
+  min: number | null
+  max: number | null
+  maxFiles: number | null
+}
+
+export interface KieMarketVariant {
+  id: string
+  label: string
+  description: string
+  docsUrl: string | null
+  pricing: string
+  mediaKind: 'image' | 'video' | 'audio' | null
+  exampleUrls: string[]
+  parameters: KieMarketParameter[]
+}
+
+export const fetchKieMarket = (signal?: AbortSignal) =>
+  apiRequest<KieMarketModel[]>('/catalog/kie', { signal })
+
+export const fetchKieMarketVariants = (slug: string, signal?: AbortSignal) =>
+  apiRequest<KieMarketVariant[]>(`/catalog/kie/${slug.split('/').map(encodeURIComponent).join('/')}`, { signal })
 
 // --- Generations ---------------------------------------------------------------
 
@@ -127,6 +173,9 @@ export const startGeneration = (payload: {
   options?: Record<string, string>
   /** Payment source from GET /billing/sources; the API picks the first one if omitted. */
   billing?: { scope: 'user' | 'organization' | 'class'; scopeId?: string }
+  /** Ids of the caller's image media used as input (reference, frames, upscaling). */
+  inputMediaIds?: string[]
+  referenceVideoMediaId?: string
 }) =>
   apiRequest<GenerationJob>('/generations', {
     method: 'POST',
@@ -171,6 +220,9 @@ export const saveWorkflow = <G>(
     method: 'PATCH',
     body: JSON.stringify(name ? { name, graph } : { graph }),
   })
+
+export const deleteWorkflow = (projectId: string, workflowId: string) =>
+  apiRequest<void>(`/projects/${projectId}/workflows/${workflowId}`, { method: 'DELETE' })
 
 // --- AI Studio Chat ------------------------------------------------------------
 

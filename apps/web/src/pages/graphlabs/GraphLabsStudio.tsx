@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
+import { Link, Navigate, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import {
   ArrowLeft,
   Check,
@@ -12,6 +12,7 @@ import {
   Plus,
   Sparkles,
   Sun,
+  Trash2,
 } from 'lucide-react'
 import { fetchSources, formatCredits, type PaymentSource } from '../../api/billing'
 import { isApiError, type UpdateProfilePayload, type User } from '../../api/client'
@@ -19,6 +20,7 @@ import { listClasses, type Classroom } from '../../api/education'
 import {
   createProject,
   createWorkflow,
+  deleteWorkflow,
   fetchCatalog,
   fetchGeneration,
   fetchWorkflow,
@@ -38,7 +40,7 @@ import { AuthModal } from '../../components/AuthModal'
 import { useAuth } from '../../context/AuthContext'
 import { defaults, previewStyle, readWorkspacePreview } from '../../design-theme'
 import '../../styles/graphlabs-studio.css'
-import { defaultOptions, normalizeGraph, promptFor, starterGraph, uid, updateNode, type Graph, type GraphNode } from './graph'
+import { defaultOptions, generationInputError, imagesFor, mediaForInput, normalizeGraph, promptFor, starterGraph, uid, updateNode, type Graph, type GraphNode } from './graph'
 import { GraphCanvas } from './GraphCanvas'
 import { GraphLabsDemo } from './GraphLabsDemo'
 import { useTheme } from './useTheme'
@@ -47,6 +49,7 @@ import { BattlePromptView } from './views/BattlePromptView'
 import { ClasseView } from './views/ClasseView'
 import { DashboardView } from './views/DashboardView'
 import { GalerieView } from './views/GalerieView'
+import { QuickGenerateBar, useGalleryJobs } from './views/QuickGenerateBar'
 import { GraphLabsSidebar, type GraphLabsSectionId } from './views/GraphLabsSidebar'
 import { ParametresView, type ModelPreferences } from './views/ParametresView'
 import { RendusView } from './views/RendusView'
@@ -75,6 +78,11 @@ export function GraphLabsStudio() {
   const example = (location.state as { initialPrompt?: string } | null)?.initialPrompt
   const [theme, toggleTheme] = useTheme()
   const [authOpen, setAuthOpen] = useState(false)
+  const [authMode, setAuthMode] = useState<'login' | 'register'>('login')
+  const openAuth = (mode: 'login' | 'register') => {
+    setAuthMode(mode)
+    setAuthOpen(true)
+  }
   const preview = user?.role === 'admin' ? readWorkspacePreview() : null
   const mode = preview?.mode ?? theme
   const changeTheme = preview ? undefined : toggleTheme
@@ -89,18 +97,25 @@ export function GraphLabsStudio() {
       style={previewStyle(preview?.theme ?? defaults, mode)}
       className="epitaph-landing gl-studio h-dvh flex flex-col overflow-hidden"
     >
-      {demo ? (
-        <GraphLabsDemo
-          key={location.key}
-          prompt={example}
-          themeButton={<ThemeButton theme={mode} toggleTheme={changeTheme} />}
-        />
-      ) : loading ? (
+      {loading ? (
         <div className="flex-1 flex items-center justify-center text-sm text-stone-500" role="status">
           <Loader2 size={16} className="animate-spin mr-2" /> Vérification de la session…
         </div>
+      ) : demo && user ? (
+        // Signed in: the demo is replaced by the real studio (the landing
+        // prompt, if any, is handed over to the canvas).
+        <Navigate to="/apps/graphlabs/studio?tab=studio" replace state={example ? { initialPrompt: example } : null} />
+      ) : demo ? (
+        <GraphLabsDemo
+          key={location.key}
+          prompt={example}
+          theme={mode}
+          toggleTheme={changeTheme}
+          onSignIn={() => openAuth('login')}
+          onSignUp={() => openAuth('register')}
+        />
       ) : !user ? (
-        <SignInGate theme={mode} toggleTheme={changeTheme} onSignIn={() => setAuthOpen(true)} />
+        <SignInGate theme={mode} toggleTheme={changeTheme} onSignIn={() => openAuth('login')} />
       ) : (
         <Studio
           theme={mode}
@@ -112,13 +127,9 @@ export function GraphLabsStudio() {
       )}
       <AuthModal
         open={authOpen}
-        initialMode="login"
+        initialMode={authMode}
         onClose={() => setAuthOpen(false)}
         onSuccess={() => setAuthOpen(false)}
-        onContinueLocal={() => {
-          setAuthOpen(false)
-          navigate('/app')
-        }}
       />
     </div>
   )
@@ -246,6 +257,27 @@ function Studio({
   const [galleryFolderFilter, setGalleryFolderFilter] = useState<string | null>(null)
 
   const dirty = useRef(false)
+
+  // Prompt typed on the landing page before signing in: put it in the first
+  // empty TEXT node of the workflow that opens (or a new one), once.
+  const location = useLocation()
+  const handedPrompt = useRef((location.state as { initialPrompt?: string } | null)?.initialPrompt ?? null)
+  const withHandedPrompt = (g: Graph): Graph => {
+    const text = handedPrompt.current?.trim()
+    if (!text) return g
+    handedPrompt.current = null
+    dirty.current = true
+    const empty = g.nodes.find((n) => n.type === 'prompt' && !n.data.text.trim())
+    if (empty) return updateNode(g, empty.id, (n) => (n.type === 'prompt' ? { ...n, data: { text } } : n))
+    const count = g.nodes.filter((n) => n.type === 'prompt').length
+    return {
+      ...g,
+      nodes: [
+        ...g.nodes,
+        { id: uid('prompt'), type: 'prompt', label: `TEXT #${count + 1}`, position: { x: 120, y: 420 }, data: { text } },
+      ],
+    }
+  }
   const pendingSave = useRef<Promise<boolean> | null>(null)
   const graphRef = useRef<Graph | null>(null)
   graphRef.current = graph
@@ -357,7 +389,7 @@ function Studio({
     fetchWorkflow(projectId, workflowId)
       .then((wf) => {
         if (!active) return
-        setGraph(normalizeGraph(wf.graph))
+        setGraph(withHandedPrompt(normalizeGraph(wf.graph)))
         setName(wf.name)
         setSaveState('saved')
       })
@@ -434,6 +466,12 @@ function Studio({
       .catch(() => setSources([]))
   }, [])
   useEffect(refreshSources, [refreshSources])
+  const addGalleryMedia = useCallback((created: Media[]) => {
+    const ids = new Set(created.map((item) => item.id))
+    setAllMedia((list) => [...created, ...list.filter((item) => !ids.has(item.id))])
+    listProjects().then(setProjects).catch(() => {})
+  }, [])
+  const galleryJobs = useGalleryJobs(addGalleryMedia, refreshSources)
 
   // Chosen source if still available; otherwise a class key, else the first.
   const sourceId = (s: PaymentSource) => `${s.scope}:${s.scopeId}`
@@ -457,6 +495,8 @@ function Studio({
       const g = graphRef.current
       const node = g?.nodes.find((n) => n.id === nodeId)
       if (!g || !node || node.type !== 'generate' || !projectId) return
+      const model = catalog.find((item) => item.id === node.data.model)
+      if (!model?.available || generationInputError(g, nodeId, model)) return
       const prompt = promptFor(g, nodeId) ?? ''
       patchNode(nodeId, (n) =>
         n.type === 'generate'
@@ -468,8 +508,11 @@ function Studio({
           model: node.data.model,
           prompt: prompt.trim(),
           projectId,
-          options: node.data.options,
+          // `imageUrl` was a free-text option before IMAGE nodes existed.
+          options: Object.fromEntries(Object.entries(node.data.options).filter(([k]) => k !== 'imageUrl')),
           billing: activeSource ? { scope: activeSource.scope, scopeId: activeSource.scopeId } : undefined,
+          inputMediaIds: imagesFor(g, nodeId),
+          referenceVideoMediaId: mediaForInput(g, nodeId, 'referenceVideo', 'video')[0],
         })
         refreshSources()
         patchNode(nodeId, (n) =>
@@ -485,14 +528,18 @@ function Studio({
         )
       }
     },
-    [projectId, patchNode, activeSource, refreshSources],
+    [projectId, patchNode, activeSource, refreshSources, catalog],
   )
 
   const runnable = (g: Graph) =>
     g.nodes.filter((n) => {
       if (n.type !== 'generate' || n.data.status === 'running' || n.data.status === 'queued') return false
       const model = catalog.find((m) => m.id === n.data.model)
-      return Boolean(model?.available && (!model.promptRequired || promptFor(g, n.id)?.trim()))
+      return Boolean(
+        model?.available &&
+          (!model.promptRequired || promptFor(g, n.id)?.trim()) &&
+          !generationInputError(g, n.id, model),
+      )
     })
 
   const runningJobs = (graph?.nodes ?? [])
@@ -583,6 +630,28 @@ function Studio({
     updateUrl({ project: projectId, workflow: wf.id, tab: 'studio' })
   }
 
+  async function handleDeleteWorkflow() {
+    if (!projectId || !workflowId) return
+    const current = workflows.find((w) => w.id === workflowId)
+    const label = (name.trim() || current?.name) ?? 'ce workflow'
+    if (!window.confirm(`Supprimer « ${label} » ? Cette action est définitive.`)) return
+    // Drop unsaved edits and let a save in flight finish, so no save reaches a deleted workflow.
+    dirty.current = false
+    if (pendingSave.current) await pendingSave.current
+    try {
+      await deleteWorkflow(projectId, workflowId)
+      let remaining = workflows.filter((w) => w.id !== workflowId)
+      // The studio always shows a workflow: start a fresh one when the last is gone.
+      if (remaining.length === 0) {
+        remaining = [await createWorkflow(projectId, 'Mon premier workflow', starterGraph(catalog))]
+      }
+      setWorkflows(remaining)
+      updateUrl({ project: projectId, workflow: remaining[0].id })
+    } catch (e) {
+      setError(errorMessage(e))
+    }
+  }
+
   async function handleUpload(files: FileList | null) {
     const targetProject = galleryFolderFilter ?? projectId ?? projects[0]?.id
     if (!targetProject || !files?.length) return
@@ -600,7 +669,7 @@ function Studio({
 
   async function handleSaveProfile(patch: UpdateProfilePayload) {
     const updated = await onUpdateProfile(patch)
-    // Apply newly chosen default models to idle generate nodes in the open graph
+    // Apply changed defaults to idle nodes still using the previous default.
     if (
       graphRef.current &&
       (patch.defaultImageModel || patch.defaultVideoModel || patch.defaultUpscaleModel)
@@ -608,12 +677,13 @@ function Studio({
       const nextNodes = graphRef.current.nodes.map((n) => {
         if (n.type !== 'generate') return n
         if (n.data.status === 'running' || n.data.status === 'queued') return n
+        if (n.data.model !== preferredModels[n.data.kind]) return n
         const chosenId =
           n.data.kind === 'image'
-            ? updated.defaultImageModel
+            ? patch.defaultImageModel && updated.defaultImageModel
             : n.data.kind === 'video'
-              ? updated.defaultVideoModel
-              : updated.defaultUpscaleModel
+              ? patch.defaultVideoModel && updated.defaultVideoModel
+              : patch.defaultUpscaleModel && updated.defaultUpscaleModel
         if (!chosenId || chosenId === n.data.model) return n
         const spec = catalog.find((m) => m.id === chosenId)
         if (!spec) return n
@@ -702,6 +772,16 @@ function Studio({
                 >
                   <Plus size={13} />
                 </button>
+                <button
+                  type="button"
+                  onClick={() => void handleDeleteWorkflow()}
+                  disabled={!graph}
+                  title="Supprimer ce workflow"
+                  aria-label="Supprimer ce workflow"
+                  className="w-7 h-7 rounded-lg border border-stone-200/80 dark:border-white/10 text-stone-500 dark:text-stone-400 hover:text-red-600 hover:border-red-300 hover:bg-red-50 dark:hover:text-red-300 dark:hover:border-red-400/40 dark:hover:bg-red-500/10 disabled:opacity-40 disabled:pointer-events-none flex items-center justify-center shrink-0"
+                >
+                  <Trash2 size={13} />
+                </button>
                 {graph && (
                   <input
                     aria-label="Nom du workflow"
@@ -729,7 +809,7 @@ function Studio({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            {activeSection === 'studio' && (
+            {(activeSection === 'studio' || activeSection === 'galerie') && (
               <>
                 {sources && sources.length === 0 && (
                   <Link
@@ -741,12 +821,13 @@ function Studio({
                   </Link>
                 )}
                 {sources && sources.length > 0 && activeSource && (
-                  <label className="hidden md:inline-flex items-center gap-1.5 text-[11px] text-stone-500 dark:text-stone-400">
-                    Payer avec
+                  <label className="inline-flex items-center gap-1.5 text-[11px] text-stone-500 dark:text-stone-400">
+                    <span className="hidden md:inline">Payer avec</span>
                     <select
+                      aria-label="Payer avec"
                       value={sourceId(activeSource)}
                       onChange={(e) => choosePayWith(e.target.value)}
-                      className="rounded-full border border-stone-200 dark:border-white/10 bg-white/80 dark:bg-white/[0.06] px-2.5 py-1 text-[11px] font-medium text-stone-800 dark:text-stone-100 outline-none"
+                      className="max-w-32 md:max-w-none rounded-full border border-stone-200 dark:border-white/10 bg-white/80 dark:bg-white/[0.06] px-2.5 py-1 text-[11px] font-medium text-stone-800 dark:text-stone-100 outline-none"
                     >
                       {sources.map((s) => (
                         <option key={sourceId(s)} value={sourceId(s)}>
@@ -757,6 +838,10 @@ function Studio({
                     </select>
                   </label>
                 )}
+              </>
+            )}
+            {activeSection === 'studio' && (
+              <>
                 <button
                   type="button"
                   disabled={!graph || readyCount === 0}
@@ -827,10 +912,18 @@ function Studio({
                 <GraphCanvas
                   graph={graph}
                   catalog={catalog}
+                  account={user.id}
                   preferredModels={preferredModels}
                   onOpenSettings={() => updateUrl({ tab: 'parametres' })}
                   onChange={changeGraph}
                   onRun={run}
+                  media={allMedia}
+                  onUploadMedia={async (file) => {
+                    if (!projectId) return null
+                    const created = await uploadMedia(projectId, file)
+                    setAllMedia((list) => [created, ...list])
+                    return created
+                  }}
                 />
               ) : (
                 <div className="h-full flex items-center justify-center text-sm text-stone-500" role="status">
@@ -851,19 +944,30 @@ function Studio({
         )}
 
         {activeSection === 'galerie' && (
-          <GalerieView
-            media={allMedia}
-            projects={projects}
-            selectedProjectId={galleryFolderFilter}
-            galleryPublic={galleryPublic}
-            uploading={uploading}
-            onSelectProject={setGalleryFolderFilter}
-            onUpload={handleUpload}
-            onMediaChange={setAllMedia}
-            onToggleGlobalPrivacy={async (next) => {
-              await handleSaveProfile({ galleryPublic: next })
-            }}
-          />
+          <>
+            <GalerieView
+              media={allMedia}
+              projects={projects}
+              selectedProjectId={galleryFolderFilter}
+              galleryPublic={galleryPublic}
+              uploading={uploading}
+              onSelectProject={setGalleryFolderFilter}
+              onUpload={handleUpload}
+              onMediaChange={setAllMedia}
+              onToggleGlobalPrivacy={async (next) => {
+                await handleSaveProfile({ galleryPublic: next })
+              }}
+            />
+            <div className="shrink-0 px-4 pb-4 pt-2">
+              <QuickGenerateBar
+                catalog={catalog}
+                projectId={galleryFolderFilter ?? projects.find((project) => project.id === projectId)?.id ?? projects[0]?.id ?? null}
+                billing={activeSource ? { scope: activeSource.scope, scopeId: activeSource.scopeId } : undefined}
+                noKey={sources !== null && sources.length === 0}
+                jobs={galleryJobs}
+              />
+            </div>
+          </>
         )}
 
         {activeSection === 'rendus' && (

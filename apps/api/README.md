@@ -19,7 +19,7 @@ L'API écoute sur `http://127.0.0.1:3000` ; `curl http://127.0.0.1:3000/health` 
 
 - **Stockage** : `STORAGE_BACKEND=local` (défaut, fichiers dans `./data/uploads`) ou `s3` (les variables `S3_*` de `.env.example` pointent déjà vers le service S3 local).
 - **Génération IA** : renseigner `SECRETS_KEY` (`openssl rand -base64 32`), puis ajouter une clé KIE (https://kie.ai/api-key) dans l'application : « Mon espace › Clés API et budgets ». Sans clé, la génération répond `503` — rien n'est simulé.
-- **Emails** : aucun transport n'est branché. En développement, le lien de réinitialisation de mot de passe est écrit dans les logs de l'API.
+- **E-mails** : renseigner `RESEND_API_KEY` et `PASSWORD_RESET_FROM` pour activer l’envoi via Resend. Sans ces variables, l’API écrit le lien de réinitialisation dans ses logs en développement.
 
 Réinitialiser les données locales : `docker compose down -v`.
 
@@ -40,6 +40,7 @@ Les tests d'intégration (`tests/api.rs`) jouent les parcours complets sur le vr
 | `API_HOST` / `API_PORT` | `127.0.0.1` / `3000` | Adresse d'écoute |
 | `DATABASE_URL` | — (requis) | Connexion PostgreSQL |
 | `PUBLIC_APP_URL` | `http://127.0.0.1:5173` | URL du front, pour les liens envoyés aux utilisateurs |
+| `RESEND_API_KEY`, `PASSWORD_RESET_FROM` | vides | Clé d’envoi Resend et expéditeur sur un domaine vérifié, par exemple `Epitaph <no-reply@epitaph.fr>` |
 | `SESSION_TTL_HOURS` | `336` (14 j) | Durée d'une session |
 | `COOKIE_SECURE` | `true` en production | Ajoute `Secure` au cookie (HTTPS obligatoire) |
 | `CORS_ALLOWED_ORIGINS` | `http://127.0.0.1:5173,http://localhost:5173` | Origines du front autorisées (CORS + écritures avec cookie) |
@@ -102,7 +103,7 @@ Les tests d'intégration (`tests/api.rs`) jouent les parcours complets sur le vr
 | GET 🔒 | `/auth/me` | — | `200 User` |
 | PATCH 🔒 | `/auth/me` | `{ displayName?, role? }` | `200 User` |
 | POST 🔒⏱ | `/auth/password/change` | `{ currentPassword, newPassword }` | `204`, ferme les autres sessions |
-| POST ⏱ | `/auth/password/forgot` | `{ email }` | `202` (identique que l'email existe ou non) |
+| POST ⏱ | `/auth/password/forgot` | `{ email }` | `202 { status: "accepted" }` quelle que soit l’existence du compte. `503` en production si l’envoi est désactivé. |
 | POST ⏱ | `/auth/password/reset` | `{ token, newPassword }` | `204`, ferme toutes les sessions |
 
 - `password` : 8 à 128 caractères. `displayName` : 1 à 80. `role` : `student` \| `teacher` \| `creator` (défaut `creator`), information de profil uniquement.
@@ -239,6 +240,7 @@ Les générations sont payées avec une clé KIE : celle de l’utilisateur, de 
 
 - **Budgets** en crédits KIE par mois calendaire (UTC) : un plafond global pour la clé et, pour une classe ou un établissement, un plafond par membre (valeur par défaut + exceptions). Une génération est refusée en `402 budget_exceeded` si elle dépasserait l’un d’eux.
 - **Coût** : estimé avant l’envoi d’après la grille KIE (`creditsEstimate` dans le catalogue), puis remplacé par le coût réel renvoyé par KIE (`creditsConsumed`). Les générations échouées ne comptent pas.
+- **Images d’entrée** : `POST /generations` accepte `inputMediaIds` (ids de vos images). Le catalogue indique pour chaque modèle combien il en prend (`imageInputs: { min, max }` : Flux 0–1, GPT-4o 0–5, Veo 0–2 pour la première et la dernière image, agrandissement exactement 1). Le fournisseur les reçoit sous forme de liens signés et temporaires (6 h), `GET /public/media/{id}?exp=…&sig=…`, valables sans session pour cette seule image.
 - **Génération** : `POST /generations` accepte `billing: { scope: "user" | "class" | "organization", scopeId? }` ; sans ce champ, la première source disponible paie. Sans aucune clé : `503`.
 
 ### Liste d'attente (publique)
@@ -317,6 +319,5 @@ tests/api.rs           # tests d'intégration
 ## Limites connues
 
 - La limitation de débit est en mémoire : suffisant pour une instance, à déplacer dans Redis si l'API passe à plusieurs instances.
-- Pas encore de transport d'emails (le lien de réinitialisation n'est que journalisé, et seulement en développement).
 - Génération : seule la génération à partir de texte est câblée (pas encore d'image d'entrée pour Flux/Veo, sauf l'URL publique de l'upscale). Pas de suivi de crédits par utilisateur.
 - Les correspondances avec KIE suivent la documentation publique. Elles n'ont pas encore été vérifiées avec une vraie clé : à confirmer au premier essai, en particulier pour Flux Kontext, dont la doc est ambiguë sur l'emplacement du champ `model`.

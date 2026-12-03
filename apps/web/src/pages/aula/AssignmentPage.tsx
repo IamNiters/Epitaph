@@ -1,10 +1,9 @@
 import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { ArrowLeft, CalendarClock, ChevronDown, ChevronUp, FileImage, Layers, Pencil, Send, Sparkles, Trash2, Undo2 } from 'lucide-react'
+import { ArrowLeft, CalendarClock, ChevronDown, ChevronUp, ClipboardList, FileImage, Layers, Pencil, Send, Sparkles, Trash2, Undo2 } from 'lucide-react'
 import {
   deleteAssignment,
   documentThumbnailUrl,
-  getAssignment,
   getClass,
   listProjectDocuments,
   listSubmissions,
@@ -34,11 +33,11 @@ import {
   useLoad,
 } from './ui'
 
-export function AssignmentPage() {
+export function AssignmentPage({ assignment }: { assignment: ReturnType<typeof useLoad<Assignment | null>> }) {
   const { id = '' } = useParams()
   const navigate = useNavigate()
-  const assignment = useLoad(() => getAssignment(id), [id])
-  const classId = assignment.data?.classId
+  const current = assignment.data?.id === id ? assignment.data : null
+  const classId = current?.classId
   const cls = useLoad(() => (classId ? getClass(classId) : Promise.resolve(null)), [classId])
   const teacher = cls.data?.myRole === 'teacher'
 
@@ -59,24 +58,24 @@ export function AssignmentPage() {
     if (await remove.run(() => deleteAssignment(id))) navigate(`/apps/aula/espace/classes/${classId}`)
   }
 
-  if (assignment.loading && !assignment.data) return <Loading />
-  if (assignment.error || !assignment.data) return <ErrorNote message={assignment.error ?? 'Devoir introuvable.'} />
-  const a = assignment.data
+  if (assignment.loading && !current) return <Loading />
+  if (assignment.error || !current) return <ErrorNote message={assignment.error ?? 'Devoir introuvable.'} />
+  const a = current
   const late = a.dueAt !== null && new Date(a.dueAt).getTime() < Date.now()
 
   return (
     <div className="flex flex-col gap-8">
       <div className="flex flex-col gap-3">
         <Link
-          to={`/apps/aula/espace/classes/${a.classId}`}
+          to={`/apps/aula/espace/classes/${a.classId}?vue=devoirs`}
           className="inline-flex items-center gap-1.5 text-sm text-stone-500 hover:text-stone-900 dark:hover:text-stone-100 w-fit"
         >
           <ArrowLeft size={14} /> {cls.data?.name ?? 'Classe'}
         </Link>
-        <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="aula-highlight flex flex-wrap items-start justify-between gap-4">
           <div className="min-w-0">
-            <p className="text-xs font-semibold uppercase tracking-wide text-stone-500">Devoir</p>
-            <h1 className="text-3xl md:text-4xl font-semibold tracking-tighter">{a.title}</h1>
+            <span className="aula-label"><ClipboardList size={15} /> Devoir{cls.data ? ` · ${cls.data.name}` : ''}</span>
+            <h1 className="mt-3 break-words text-2xl md:text-3xl font-semibold tracking-tight">{a.title}</h1>
             <p className={`mt-2 inline-flex items-center gap-1.5 text-sm ${late ? 'text-amber-700 dark:text-amber-300' : 'text-stone-500'}`}>
               <CalendarClock size={14} /> {a.dueAt ? `${late ? 'Échéance passée : ' : 'À rendre le '}${formatDateTime(a.dueAt)}` : 'Sans échéance'}
             </p>

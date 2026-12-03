@@ -78,37 +78,159 @@ pub fn task_body(request: &GenerationRequest) -> Option<Value> {
     let body = match request.model.as_str() {
         "flux-kontext-pro" | "flux-kontext-max" => json!({
             "model": "flux1-kontext",
-            "input": {
+            "input": with_image(json!({
                 "prompt": request.prompt,
                 "model": request.model,
                 "aspect_ratio": opt("aspectRatio"),
                 "output_format": opt("outputFormat"),
                 "enable_translation": true,
-            }
+            }), "input_image", request.image_urls.first().map(|u| json!(u)))
         }),
         "gpt-4o-image" => json!({
             "model": "4o-image-api",
-            "input": { "prompt": request.prompt, "size": opt("aspectRatio") }
+            "input": with_image(
+                json!({ "prompt": request.prompt, "size": opt("aspectRatio") }),
+                "files_url",
+                (!request.image_urls.is_empty()).then(|| json!(request.image_urls)),
+            )
         }),
-        "veo3-fast" | "veo3-quality" => json!({
+        "nano-banana-2" | "nano-banana-2-1" => json!({
+            "model": request.model,
+            "input": {
+                "prompt": request.prompt,
+                "image_input": request.image_urls,
+                "aspect_ratio": opt("aspectRatio"),
+                "resolution": opt("resolution"),
+                "output_format": opt("outputFormat"),
+            }
+        }),
+        "gpt-image-2-text-to-image"
+        | "gpt-image-2-image-to-image"
+        | "gpt-image-2-6/flare-text-to-image"
+        | "gpt-image-2-6/flare-image-to-image"
+        | "gpt-image-2-6/sunburst-text-to-image"
+        | "gpt-image-2-6/sunburst-image-to-image" => {
+            let input = with_image(
+                json!({
+                    "prompt": request.prompt,
+                    "aspect_ratio": opt("aspectRatio"),
+                    "resolution": opt("resolution"),
+                    "background": opt("background"),
+                }),
+                "input_urls",
+                image_array(request),
+            );
+            json!({ "model": request.model, "input": input })
+        }
+        "seedream/5-5-text-to-image"
+        | "seedream/5-5-image-to-image"
+        | "seedream/5-flash-text-to-image"
+        | "seedream/5-flash-image-to-image" => {
+            let input = with_image(
+                json!({
+                    "prompt": request.prompt,
+                    "aspect_ratio": opt("aspectRatio"),
+                    "size": opt("resolution"),
+                    "output_format": opt("outputFormat"),
+                    "nsfw_checker": true,
+                }),
+                "image_urls",
+                image_array(request),
+            );
+            let background = request.options.get("background").map(|value| json!(value));
+            json!({ "model": request.model, "input": with_image(input, "background", background) })
+        }
+        "minimax-h3/text-to-image"
+        | "minimax-h3/image-edit"
+        | "flux-3/klein-text-to-image"
+        | "flux-3/klein-edit-image"
+        | "kling-4-0/image" => {
+            let mut input = with_image(
+                json!({
+                    "prompt": request.prompt,
+                    "aspect_ratio": opt("aspectRatio"),
+                    "resolution": opt("resolution"),
+                }),
+                "image_urls",
+                image_array(request),
+            );
+            if let Some(format) = request.options.get("outputFormat") {
+                input["output_format"] = json!(format);
+            }
+            if request.model.starts_with("flux-3/") {
+                input["num_images"] = json!(1);
+                input["nsfw_checker"] = json!(true);
+            }
+            if request.model == "kling-4-0/image" {
+                input["mode"] = json!("default");
+                input["count"] = json!(1);
+            }
+            json!({ "model": request.model, "input": input })
+        }
+        "veo3-fast" | "veo3-quality" | "veo3-fast-reference" => json!({
             "model": "veo-3-1",
             "input": {
                 "prompt": request.prompt,
-                "model": if request.model == "veo3-fast" { "veo3_fast" } else { "veo3" },
-                "generation_type": "TEXT_2_VIDEO",
+                "model": if request.model == "veo3-quality" { "veo3" } else { "veo3_fast" },
+                // One image: animated from it; two: first and last frames.
+                "generation_type": if request.model == "veo3-fast-reference" {
+                    "REFERENCE_2_VIDEO"
+                } else if request.image_urls.is_empty() {
+                    "TEXT_2_VIDEO"
+                } else {
+                    "FIRST_AND_LAST_FRAMES_2_VIDEO"
+                },
+                "image_urls": request.image_urls,
                 "aspect_ratio": opt("aspectRatio"),
                 "resolution": opt("resolution"),
                 "duration": opt("duration").parse::<u32>().unwrap_or(8),
                 "enable_translation": true,
             }
         }),
+        "kling-2.6/motion-control" => json!({
+            "model": request.model,
+            "input": {
+                "prompt": request.prompt,
+                "input_urls": request.image_urls,
+                "video_urls": request.reference_video_url.iter().collect::<Vec<_>>(),
+                "character_orientation": opt("characterOrientation"),
+                "mode": opt("resolution"),
+            }
+        }),
+        "kling-2.6/text-to-video" | "kling-2.6/image-to-video" => {
+            let mut input = json!({
+                "prompt": request.prompt,
+                "duration": opt("duration"),
+                "sound": opt("sound") == "true",
+            });
+            if request.model == "kling-2.6/text-to-video" {
+                input["aspect_ratio"] = json!(opt("aspectRatio"));
+            } else {
+                input["image_urls"] = json!(request.image_urls);
+            }
+            json!({ "model": request.model, "input": input })
+        }
         "image-upscale" => json!({
             "model": "kie/image-upscale",
-            "input": { "image_url": opt("imageUrl"), "upscale_factor": opt("upscaleFactor") }
+            "input": {
+                "image_url": request.image_urls.first().cloned().unwrap_or_default(),
+                "upscale_factor": opt("upscaleFactor"),
+            }
         }),
         _ => return None,
     };
     Some(body)
+}
+
+fn image_array(request: &GenerationRequest) -> Option<Value> {
+    (!request.image_urls.is_empty()).then(|| json!(request.image_urls))
+}
+
+fn with_image(mut input: Value, key: &str, value: Option<Value>) -> Value {
+    if let (Some(v), Some(obj)) = (value, input.as_object_mut()) {
+        obj.insert(key.to_owned(), v);
+    }
+    input
 }
 
 /// Extracts result URLs from a `recordInfo` payload. `resultJson` is a JSON
@@ -171,6 +293,8 @@ impl GenerationProvider for KieProvider {
             model: model_id.to_owned(),
             prompt: String::new(),
             options: Default::default(),
+            image_urls: vec![],
+            reference_video_url: None,
         })
         .is_some()
     }
@@ -232,19 +356,92 @@ mod tests {
             let req = GenerationRequest {
                 model: model.id.into(),
                 prompt: "p".into(),
-                options: crate::modules::catalog::resolve_options(
-                    model,
-                    Some(
-                        json!({"imageUrl": "https://x.io/a.png"})
-                            .as_object()
-                            .filter(|_| model.id == "image-upscale")
-                            .unwrap_or(&Default::default()),
-                    ),
-                )
-                .unwrap(),
+                options: crate::modules::catalog::resolve_options(model, None).unwrap(),
+                image_urls: vec![],
+                reference_video_url: None,
             };
             assert!(task_body(&req).is_some(), "{} has no KIE mapping", model.id);
         }
+    }
+
+    #[test]
+    fn passes_input_images_with_each_model_field_name() {
+        let req = |model: &str, urls: &[&str]| GenerationRequest {
+            model: model.into(),
+            prompt: "p".into(),
+            options: Default::default(),
+            image_urls: urls.iter().map(|u| u.to_string()).collect(),
+            reference_video_url: None,
+        };
+        let flux = task_body(&req("flux-kontext-pro", &["https://a/1.png"])).unwrap();
+        assert_eq!(flux["input"]["input_image"], "https://a/1.png");
+        let plain = task_body(&req("flux-kontext-pro", &[])).unwrap();
+        assert!(plain["input"].get("input_image").is_none());
+        let gpt = task_body(&req(
+            "gpt-4o-image",
+            &["https://a/1.png", "https://a/2.png"],
+        ))
+        .unwrap();
+        assert_eq!(gpt["input"]["files_url"][1], "https://a/2.png");
+        let veo = task_body(&req("veo3-fast", &["https://a/1.png"])).unwrap();
+        assert_eq!(
+            veo["input"]["generation_type"],
+            "FIRST_AND_LAST_FRAMES_2_VIDEO"
+        );
+        assert_eq!(veo["input"]["image_urls"][0], "https://a/1.png");
+        let references = task_body(&req(
+            "veo3-fast-reference",
+            &["https://a/1.png", "https://a/2.png"],
+        ))
+        .unwrap();
+        assert_eq!(references["input"]["generation_type"], "REFERENCE_2_VIDEO");
+        assert_eq!(references["input"]["image_urls"][1], "https://a/2.png");
+        let mut motion = req("kling-2.6/motion-control", &["https://a/1.png"]);
+        motion.reference_video_url = Some("https://a/motion.mp4".into());
+        let motion = task_body(&motion).unwrap();
+        assert_eq!(motion["input"]["input_urls"], json!(["https://a/1.png"]));
+        assert_eq!(
+            motion["input"]["video_urls"],
+            json!(["https://a/motion.mp4"])
+        );
+        let up = task_body(&req("image-upscale", &["https://a/1.png"])).unwrap();
+        assert_eq!(up["input"]["image_url"], "https://a/1.png");
+    }
+
+    #[test]
+    fn maps_market_image_and_video_options() {
+        let body = |id, overrides: Value, images: &[&str]| {
+            let model = crate::modules::catalog::find(id).unwrap();
+            let options =
+                crate::modules::catalog::resolve_options(model, overrides.as_object()).unwrap();
+            task_body(&GenerationRequest {
+                model: id.into(),
+                prompt: "Un plan fixe".into(),
+                options,
+                image_urls: images.iter().map(|url| url.to_string()).collect(),
+                reference_video_url: None,
+            })
+            .unwrap()
+        };
+        let nano = body("nano-banana-2", json!({"resolution": "4K"}), &[]);
+        assert_eq!(nano["input"]["resolution"], "4K");
+        assert_eq!(nano["input"]["image_input"], json!([]));
+        assert_eq!(nano["input"]["output_format"], "jpg");
+
+        let text = body(
+            "kling-2.6/text-to-video",
+            json!({"sound": "true", "duration": "10", "aspectRatio": "9:16"}),
+            &[],
+        );
+        assert_eq!(text["input"]["duration"], "10");
+        assert_eq!(text["input"]["sound"], true);
+        assert_eq!(text["input"]["aspect_ratio"], "9:16");
+        assert!(text["input"].get("image_urls").is_none());
+
+        let image = body("kling-2.6/image-to-video", json!({}), &["https://a/1.png"]);
+        assert_eq!(image["input"]["image_urls"], json!(["https://a/1.png"]));
+        assert_eq!(image["input"]["sound"], false);
+        assert!(image["input"].get("aspect_ratio").is_none());
     }
 
     #[test]

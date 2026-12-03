@@ -174,12 +174,12 @@ function Library() {
             </div>
           </div>
           <div className="ds-panel ds-follow ds-stack">
-            <div><h3>Essai dans l’application</h3><p>Activez le thème de ce navigateur pour les pages de l’atelier. Les réglages suivants y seront également visibles.</p></div>
+            <div><h3>Essai dans l’application</h3><p>Activez le thème de ce navigateur dans les studios GraphLabs et Layer. Les réglages suivants y seront également visibles.</p></div>
             <div className="ds-row">
-              <button className="ds-btn ds-accent" onClick={() => updateWorkspace(mode)}>Activer le thème {mode === 'light' ? 'clair' : 'sombre'} dans l’atelier</button>
-              {workspaceMode && <><Link className="ds-btn" to="/app/atelier">Ouvrir l’atelier <ArrowRight size={16} /></Link><button className="ds-btn" onClick={() => updateWorkspace(null)}>Quitter l’essai</button></>}
+              <button className="ds-btn ds-accent" onClick={() => updateWorkspace(mode)}>Activer le thème {mode === 'light' ? 'clair' : 'sombre'} dans les studios</button>
+              {workspaceMode && <><Link className="ds-btn" to="/apps/graphlabs/studio">Ouvrir GraphLabs <ArrowRight size={16} /></Link><button className="ds-btn" onClick={() => updateWorkspace(null)}>Quitter l’essai</button></>}
             </div>
-            <p role="status">{workspaceMode ? 'Thème ' + (workspaceMode === 'light' ? 'clair' : 'sombre') + ' actif dans l’atelier.' : 'L’atelier utilise son thème habituel.'}</p>
+            <p role="status">{workspaceMode ? 'Thème ' + (workspaceMode === 'light' ? 'clair' : 'sombre') + ' actif dans les studios.' : 'Les studios utilisent leur thème habituel.'}</p>
           </div>
         </Section>
 

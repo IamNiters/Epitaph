@@ -83,11 +83,17 @@ pub fn router(state: AppState) -> Router {
         )
         .route(
             "/projects/{id}/workflows/{workflow_id}",
-            get(workflows::get).patch(workflows::update),
+            get(workflows::get)
+                .patch(workflows::update)
+                .delete(workflows::delete),
         )
         .route("/media/{id}/content", get(media::content))
+        // Signed temporary links for AI providers (no session)
+        .route("/public/media/{id}", get(media::public_content))
         // AI generation
         .route("/catalog/models", get(catalog::models))
+        .route("/catalog/kie", get(catalog::market))
+        .route("/catalog/kie/{*slug}", get(catalog::market_variants))
         .route(
             "/generations",
             get(generations::list).post(generations::create),

@@ -1,11 +1,10 @@
 import { lazy, Suspense } from 'react'
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
-import { AuthProvider } from './context/AuthContext'
+import { AuthProvider, useAuth } from './context/AuthContext'
 import { AdminPage } from './pages/AdminPage'
 import { AppPreviewPage } from './pages/AppPreviewPage'
 import { LandingPage } from './pages/LandingPage'
 import { ResetPasswordPage } from './pages/ResetPasswordPage'
-import { WorkspacePage } from './pages/WorkspacePage'
 
 const GraphLabsPage = lazy(() => import('./pages/graphlabs/GraphLabsPage').then(({ GraphLabsPage }) => ({ default: GraphLabsPage })))
 const GraphLabsStudio = lazy(() => import('./pages/graphlabs/GraphLabsStudio').then(({ GraphLabsStudio }) => ({ default: GraphLabsStudio })))
@@ -13,6 +12,24 @@ const LayerStudio = lazy(() => import('./pages/layer-studio/LayerStudio').then((
 const HubPage = lazy(() => import('./pages/HubPage').then(({ HubPage }) => ({ default: HubPage })))
 const AulaApp = lazy(() => import('./pages/aula/AulaApp').then(({ AulaApp }) => ({ default: AulaApp })))
 const DesignSystem = lazy(() => import('./design-system'))
+
+function AulaEntry() {
+  const { user, loading } = useAuth()
+  if (loading) return <p role="status">Vérification de la session…</p>
+  if (user) return <Navigate to="/apps/aula/espace" replace />
+
+  return (
+    <AppPreviewPage
+      appName="Aula"
+      category="07 / Éducation & Pédagogie collaborative"
+      headline="Apprendre autrement."
+      description="Organisez vos enseignements, accompagnez vos étudiants et transformez chaque projet en une expérience d'apprentissage collaborative."
+      accent="#F5E5AD"
+      capabilities={['Gestion des classes', 'Parcours pédagogiques', 'Projets & évaluations']}
+      launch={{ to: '/apps/aula/espace', label: 'Ouvrir mon espace Aula' }}
+    />
+  )
+}
 
 export function App() {
   return (
@@ -24,11 +41,8 @@ export function App() {
           <Route path="/espace/parametres" element={<Suspense fallback={<p role="status">Chargement de vos paramètres…</p>}><HubPage view="settings" /></Suspense>} />
           <Route path="/admin" element={<AdminPage />} />
           <Route path="/reset-password" element={<ResetPasswordPage />} />
-          <Route path="/app" element={<WorkspacePage initialView="atelier" />} />
-          <Route path="/app/atelier" element={<WorkspacePage initialView="atelier" />} />
-          <Route path="/app/gallery" element={<WorkspacePage initialView="gallery" />} />
-          <Route path="/app/documents" element={<WorkspacePage initialView="documents" />} />
-          <Route path="/app/design" element={<WorkspacePage initialView="design" />} />
+          {/* The local workshop was removed: old links land on the account space. */}
+          <Route path="/app/*" element={<Navigate to="/espace" replace />} />
           <Route path="/apps/graphlabs" element={<Suspense fallback={<p role="status">Chargement de GraphLabs…</p>}><GraphLabsPage /></Suspense>} />
           <Route path="/apps/graphlabs/studio" element={<Suspense fallback={<p role="status">Chargement du studio GraphLabs…</p>}><GraphLabsStudio /></Suspense>} />
           <Route path="/apps/layer/studio" element={<Suspense fallback={<p role="status">Chargement de l’éditeur Layer…</p>}><LayerStudio /></Suspense>} />
@@ -102,24 +116,7 @@ export function App() {
             }
           />
           <Route path="/apps/aula/espace/*" element={<Suspense fallback={<p role="status">Chargement d’Aula…</p>}><AulaApp /></Suspense>} />
-          <Route
-            path="/apps/aula"
-            element={
-              <AppPreviewPage
-                appName="Aula"
-                category="07 / Éducation & Pédagogie collaborative"
-                headline="Apprendre autrement."
-                description="Organisez vos enseignements, accompagnez vos étudiants et transformez chaque projet en une expérience d'apprentissage collaborative."
-                accent="#F5E5AD"
-                capabilities={[
-                  'Gestion des classes',
-                  'Parcours pédagogiques',
-                  'Projets & évaluations',
-                ]}
-                launch={{ to: '/apps/aula/espace', label: 'Ouvrir mon espace Aula' }}
-              />
-            }
-          />
+          <Route path="/apps/aula" element={<AulaEntry />} />
           <Route
             path="/apps/collective"
             element={

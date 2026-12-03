@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { ArrowRight, X } from 'lucide-react'
-import { requestPasswordReset, type UserRole } from '../api/client'
+import { isApiError, requestPasswordReset, type UserRole } from '../api/client'
 import { useAuth } from '../context/AuthContext'
 
 type AuthMode = 'login' | 'register' | 'forgot'
@@ -11,7 +11,6 @@ interface AuthModalProps {
   initialRole?: UserRole
   onClose: () => void
   onSuccess: () => void
-  onContinueLocal: () => void
 }
 
 export function AuthModal({
@@ -20,7 +19,6 @@ export function AuthModal({
   initialRole = 'creator',
   onClose,
   onSuccess,
-  onContinueLocal,
 }: AuthModalProps) {
   const { signIn, signUp } = useAuth()
   const [mode, setMode] = useState<AuthMode>(initialMode)
@@ -32,7 +30,7 @@ export function AuthModal({
   const [aulaCode, setAulaCode] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [resetSent, setResetSent] = useState(false)
+  const [resetRequested, setResetRequested] = useState(false)
 
   useEffect(() => {
     if (open) {
@@ -41,14 +39,14 @@ export function AuthModal({
       setAulaKind('organization')
       setAulaCode('')
       setError(null)
-      setResetSent(false)
+      setResetRequested(false)
     }
   }, [open, initialMode, initialRole])
 
   function switchMode(next: AuthMode) {
     setMode(next)
     setError(null)
-    setResetSent(false)
+    setResetRequested(false)
   }
 
   useEffect(() => {
@@ -69,7 +67,7 @@ export function AuthModal({
     try {
       if (mode === 'forgot') {
         await requestPasswordReset(email.trim())
-        setResetSent(true)
+        setResetRequested(true)
         return
       }
       if (mode === 'login') {
@@ -85,7 +83,11 @@ export function AuthModal({
       }
       onSuccess()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Une erreur est survenue.')
+      if (mode === 'forgot' && isApiError(err) && err.status === 503) {
+        setError('La réinitialisation est momentanément indisponible. Réessayez plus tard.')
+      } else {
+        setError(err instanceof Error ? err.message : 'Une erreur est survenue.')
+      }
     } finally {
       setSubmitting(false)
     }
@@ -159,14 +161,14 @@ export function AuthModal({
           </button>
         </div>
 
-        {mode === 'forgot' && resetSent ? (
+        {mode === 'forgot' && resetRequested ? (
           <div className="flex flex-col gap-4">
             <p
               role="status"
               className="rounded-xl border border-emerald-200 dark:border-emerald-500/30 bg-emerald-50 dark:bg-emerald-500/10 px-3.5 py-3 text-sm text-emerald-800 dark:text-emerald-200"
             >
-              Si un compte existe pour {email.trim()}, un lien de réinitialisation vient d’être
-              envoyé. Il est valable une heure.
+              Si un compte est associé à {email.trim()}, vous devriez recevoir un lien valable une
+              heure. Pensez à vérifier vos courriers indésirables.
             </p>
             <button
               type="button"
@@ -294,16 +296,6 @@ export function AuthModal({
           </button>
         </form>
         )}
-
-        <div className="mt-5 border-t border-stone-100 dark:border-white/10 pt-4 text-center">
-          <button
-            type="button"
-            onClick={onContinueLocal}
-            className="text-xs font-medium text-stone-500 dark:text-stone-400 transition-colors hover:text-stone-900 dark:hover:text-white"
-          >
-            Ou ouvrir directement l’atelier en mode local →
-          </button>
-        </div>
       </div>
     </div>
   )

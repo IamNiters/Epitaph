@@ -108,16 +108,16 @@ export function AppPreviewPage({
                 <strong>État d&apos;avancement :</strong>{' '}
                 {launch
                   ? `une première version de ${appName} est disponible : elle couvre une partie des fonctionnalités présentées ici.`
-                  : `${appName} est actuellement en préparation au sein de l’écosystème EPITAPH STUDIOS. Vous pouvez dès maintenant tester le prototype d’atelier créatif local ou revenir à la présentation complète.`}
+                  : `${appName} est actuellement en préparation au sein de l’écosystème EPITAPH STUDIOS. Vous pouvez dès maintenant essayer GraphLabs ou revenir à la présentation complète.`}
               </p>
             </div>
 
             <div className="flex flex-wrap items-center gap-3.5">
               <Link
-                to={launch?.to ?? '/app'}
+                to={launch?.to ?? '/apps/graphlabs'}
                 className="btn-primary px-7 py-3.5 rounded-full text-sm font-medium inline-flex items-center gap-2"
               >
-                {launch?.label ?? 'Ouvrir l’atelier local'}
+                {launch?.label ?? 'Découvrir GraphLabs'}
                 <ArrowRight size={16} />
               </Link>
               <Link

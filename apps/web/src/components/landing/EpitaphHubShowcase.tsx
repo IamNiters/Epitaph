@@ -272,7 +272,7 @@ export function EpitaphHubShowcase({ onOpenWorkspace }: EpitaphHubShowcaseProps)
                   onClick={onOpenWorkspace}
                   className="inline-flex items-center gap-2 rounded-full bg-white text-stone-900 px-5 py-2.5 text-xs font-medium hover:scale-105 transition-transform"
                 >
-                  Ouvrir l&apos;atelier local <ArrowRight size={14} />
+                  Ouvrir GraphLabs <ArrowRight size={14} />
                 </button>
               ) : (
                 <button
