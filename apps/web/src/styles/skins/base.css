@@ -1,0 +1,115 @@
+/*
+ * Universal skin bridge for EPITAPH.
+ * Activates only when a non-default skin OR custom Design System overrides are active,
+ * leaving untouched default EPITAPH surfaces byte-for-byte identical.
+ */
+
+:root:is([data-skin]:not([data-skin="default"]), [data-skin-custom="true"]) {
+  --font-sans: var(--ep-font-ui);
+  --radius-sm: calc(var(--ep-radius) * 0.35);
+  --radius-md: calc(var(--ep-radius) * 0.5);
+  --radius-lg: calc(var(--ep-radius) * 0.65);
+  --radius-xl: calc(var(--ep-radius) * 0.8);
+  --radius-2xl: var(--ep-radius);
+  --radius-3xl: calc(var(--ep-radius) * 1.25);
+}
+
+:is([data-skin]:not([data-skin="default"]), [data-skin-custom="true"]) .epitaph-landing {
+  --bg-color: var(--ep-canvas);
+  --surface-color: var(--ep-surface);
+  --text-primary: var(--ep-text);
+  --text-secondary: var(--ep-muted);
+  --border-subtle: var(--ep-border);
+  font-family: var(--ep-font-ui);
+  background-color: var(--ep-canvas);
+  color: var(--ep-text);
+}
+
+:is([data-skin]:not([data-skin="default"]), [data-skin-custom="true"]) .epitaph-landing :is(h1, h2, h3) {
+  font-family: var(--ep-font-heading);
+}
+
+:is([data-skin]:not([data-skin="default"]), [data-skin-custom="true"]) .epitaph-landing .mat-surface,
+:is([data-skin]:not([data-skin="default"]), [data-skin-custom="true"]) .epitaph-landing .glass-panel {
+  background: var(--ep-surface);
+  border: var(--ep-border-width, 1px) var(--ep-border-style, solid) var(--ep-border);
+  box-shadow: var(--ep-shadow-raised);
+  backdrop-filter: var(--ep-surface-backdrop, none);
+}
+
+:is([data-skin]:not([data-skin="default"]), [data-skin-custom="true"]) .epitaph-landing .btn-primary {
+  background: var(--ep-text);
+  color: var(--ep-canvas);
+  border: var(--ep-border-width, 1px) var(--ep-border-style, solid) var(--ep-text);
+  box-shadow: var(--ep-shadow-raised);
+  transition: background-color var(--ep-duration), color var(--ep-duration), transform var(--ep-duration), box-shadow var(--ep-duration);
+}
+
+:is([data-skin]:not([data-skin="default"]), [data-skin-custom="true"]) .epitaph-landing .btn-secondary {
+  background: var(--ep-surface);
+  color: var(--ep-text);
+  border: var(--ep-border-width, 1px) var(--ep-border-style, solid) var(--ep-border);
+  box-shadow: var(--ep-shadow-flat);
+  transition: background-color var(--ep-duration), color var(--ep-duration), transform var(--ep-duration), box-shadow var(--ep-duration);
+}
+
+/* Bridge into Aula workspace tokens */
+:is([data-skin]:not([data-skin="default"]), [data-skin-custom="true"]) .aula-canvas {
+  --aula-paper: var(--ep-surface);
+  --aula-rail: var(--ep-surface-secondary);
+  --aula-border: var(--ep-border);
+  --aula-ink: var(--ep-text);
+  --aula-muted: var(--ep-muted);
+  --aula-gold: var(--ep-butter);
+  --aula-gold-bg: color-mix(in srgb, var(--ep-butter) 20%, var(--ep-surface));
+  --aula-gold-line: color-mix(in srgb, var(--ep-butter) 52%, var(--ep-border));
+  --aula-wash: var(--ep-surface-secondary);
+  font-family: var(--ep-font-ui);
+  background: var(--ep-canvas);
+  color: var(--ep-text);
+}
+
+:is([data-skin]:not([data-skin="default"]), [data-skin-custom="true"]) .aula-window {
+  border-radius: var(--ep-radius);
+  border: var(--ep-border-width, 1px) var(--ep-border-style, solid) var(--ep-border);
+  background: var(--ep-surface);
+  box-shadow: var(--ep-shadow-raised);
+}
+
+/* Bridge into Layer Studio chrome (keeps the artwork canvas untouched) */
+:is([data-skin]:not([data-skin="default"]), [data-skin-custom="true"]) .ls {
+  --bg-color: var(--ep-canvas);
+  --surface-color: var(--ep-surface);
+  --text-primary: var(--ep-text);
+  --text-secondary: var(--ep-muted);
+  --border-subtle: var(--ep-border);
+  --ls-accent: var(--ep-peach);
+  --ls-accent-strong: var(--ep-peach);
+  --ls-accent-soft: color-mix(in srgb, var(--ep-peach) 28%, transparent);
+  --ls-accent-tint: color-mix(in srgb, var(--ep-peach) 16%, transparent);
+  --ls-panel: var(--ep-surface);
+  --ls-panel-elevated: var(--ep-surface);
+  --ls-panel-recessed: var(--ep-surface-secondary);
+  --ls-line: var(--ep-border);
+  --ls-line-strong: color-mix(in srgb, var(--ep-border) 72%, var(--ep-text));
+  --ls-muted: var(--ep-muted);
+  --ls-ruler-bg: var(--ep-surface-secondary);
+  --ls-shadow-sm: var(--ep-shadow-flat);
+  --ls-shadow-float: var(--ep-shadow-floating);
+  font-family: var(--ep-font-ui);
+}
+
+/* Bridge into Design System surface materials */
+.ds .ds-panel {
+  border-width: var(--ep-border-width, 1px);
+  border-style: var(--ep-border-style, solid);
+  backdrop-filter: var(--ep-surface-backdrop, none);
+}
+
+.ds .ds-flat {
+  box-shadow: var(--ep-shadow-flat, none);
+}
+
+.ds :is(select, textarea, input:not([type=checkbox],[type=radio],[type=range],[type=color],[type=file])) {
+  box-shadow: var(--ep-shadow-inset, none);
+}

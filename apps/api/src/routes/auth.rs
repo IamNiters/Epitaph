@@ -189,6 +189,7 @@ pub struct UpdateMeBody {
     default_image_model: Option<String>,
     default_video_model: Option<String>,
     default_upscale_model: Option<String>,
+    ui_preferences: Option<serde_json::Value>,
 }
 
 fn validate_model_choice(field: &str, id: &str, expected_kind: &str) -> AppResult<String> {
@@ -232,6 +233,11 @@ pub async fn update_me(
         .as_deref()
         .map(|v| validate_model_choice("defaultUpscaleModel", v, "upscale"))
         .transpose()?;
+    let ui_preferences = body
+        .ui_preferences
+        .as_ref()
+        .map(users::validate_ui_preferences)
+        .transpose()?;
     Ok(Json(
         users::update_profile(
             &state.db,
@@ -243,6 +249,7 @@ pub async fn update_me(
                 default_image_model: default_image_model.as_deref(),
                 default_video_model: default_video_model.as_deref(),
                 default_upscale_model: default_upscale_model.as_deref(),
+                ui_preferences: ui_preferences.as_ref(),
             },
         )
         .await?,

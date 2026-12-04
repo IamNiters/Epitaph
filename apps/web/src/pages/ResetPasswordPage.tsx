@@ -2,20 +2,14 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { ArrowLeft, ArrowRight } from 'lucide-react'
 import { resetPassword } from '../api/client'
-
-function readTheme(): 'light' | 'dark' {
-  try {
-    return localStorage.getItem('epitaph.landing.theme') === 'dark' ? 'dark' : 'light'
-  } catch {
-    return 'light'
-  }
-}
+import { useTheme } from './graphlabs/useTheme'
 
 const inputClass =
   'rounded-xl border border-stone-200 dark:border-white/15 bg-stone-50 dark:bg-white/[0.05] px-3.5 py-2.5 text-sm text-stone-900 dark:text-white outline-none transition-colors focus:border-stone-400 focus:bg-white dark:focus:bg-white/10'
 
 /** Target of the link sent by `POST /auth/password/forgot`: /reset-password?token=… */
 export function ResetPasswordPage() {
+  const [theme] = useTheme()
   const [params] = useSearchParams()
   const token = params.get('token')?.trim() ?? ''
   const [password, setPassword] = useState('')
@@ -48,7 +42,7 @@ export function ResetPasswordPage() {
 
   return (
     <div
-      data-theme={readTheme()}
+      data-theme={theme}
       className="epitaph-landing min-h-screen flex flex-col items-center justify-center px-4 py-16"
     >
       <main className="mat-surface w-full max-w-md rounded-3xl p-8 text-stone-900 dark:text-stone-100">

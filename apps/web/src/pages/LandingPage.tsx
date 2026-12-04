@@ -31,21 +31,9 @@ import {
   HeroEcosystemScreens,
 } from '../components/landing/HeroEcosystemScreens'
 import { useAuth } from '../context/AuthContext'
+import { useTheme } from './graphlabs/useTheme'
 
 gsap.registerPlugin(ScrollTrigger)
-
-const THEME_STORAGE_KEY = 'epitaph.landing.theme'
-type LandingTheme = 'light' | 'dark'
-
-function readInitialTheme(): LandingTheme {
-  try {
-    const saved = localStorage.getItem(THEME_STORAGE_KEY)
-    if (saved === 'dark' || saved === 'light') return saved
-  } catch {
-    // Ignore storage access errors
-  }
-  return 'light'
-}
 
 type HeroTool = 'select' | 'layers' | 'pen' | 'sliders'
 
@@ -144,8 +132,8 @@ export function LandingPage() {
   const { user, signOut } = useAuth()
   const rootRef = useRef<HTMLDivElement>(null)
 
-  // Theme state (light / dark)
-  const [theme, setTheme] = useState<LandingTheme>(readInitialTheme)
+  // Theme state (light / dark), synced with AppearanceProvider
+  const [theme, toggleTheme] = useTheme()
 
   // Interactive hero 3D workspace & 8-screen ecosystem state
   const [activeTool, setActiveTool] = useState<HeroTool>('select')
@@ -166,17 +154,7 @@ export function LandingPage() {
   const [waitlistOpen, setWaitlistOpen] = useState(false)
   const [waitlistAudience, setWaitlistAudience] = useState<WaitlistAudience>('creator')
 
-  useEffect(() => {
-    try {
-      localStorage.setItem(THEME_STORAGE_KEY, theme)
-    } catch {
-      // Ignore storage access errors
-    }
-  }, [theme])
 
-  function toggleTheme() {
-    setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))
-  }
 
   function handleSelectHeroApp(index: number) {
     manualOverrideRef.current = {

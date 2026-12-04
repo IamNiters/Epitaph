@@ -49,7 +49,8 @@ import {
 } from '../../api/studio'
 import { AuthModal } from '../../components/AuthModal'
 import { useAuth } from '../../context/AuthContext'
-import { defaults, previewStyle, readWorkspacePreview } from '../../design-theme'
+import { useAppearance } from '../../theme/AppearanceContext'
+import { resolvedInlineStyle } from '../../theme/skins'
 import '../../styles/graphlabs-studio.css'
 import { defaultOptions, generationInputError, imagesFor, isVideoGenerationNode, mediaForInput, normalizeGraph, promptFor, recordGeneration, starterGraph, syncOutputs, uid, updateNode, type Graph, type GraphNode } from './graph'
 import { GraphCanvas } from './GraphCanvas'
@@ -96,15 +97,15 @@ export function GraphLabsStudio() {
   const demo = new URLSearchParams(location.search).get('mode') === 'demo'
   const example = (location.state as { initialPrompt?: string } | null)?.initialPrompt
   const [theme, toggleTheme] = useTheme()
+  const { resolved } = useAppearance()
   const [authOpen, setAuthOpen] = useState(false)
   const [authMode, setAuthMode] = useState<'login' | 'register'>('login')
   const openAuth = (mode: 'login' | 'register') => {
     setAuthMode(mode)
     setAuthOpen(true)
   }
-  const preview = user?.role === 'admin' ? readWorkspacePreview() : null
-  const mode = preview?.mode ?? theme
-  const changeTheme = preview ? undefined : toggleTheme
+  const mode = theme
+  const changeTheme = toggleTheme
 
   useEffect(() => {
     document.title = 'GraphLabs — EPITAPH STUDIOS'
@@ -113,7 +114,7 @@ export function GraphLabsStudio() {
   return (
     <div
       data-theme={mode}
-      style={previewStyle(preview?.theme ?? defaults, mode)}
+      style={resolvedInlineStyle(resolved, mode)}
       className="epitaph-landing gl-studio h-dvh flex flex-col overflow-hidden"
     >
       {loading ? (

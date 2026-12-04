@@ -1,6 +1,7 @@
 import { lazy, Suspense } from 'react'
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
 import { AuthProvider, useAuth } from './context/AuthContext'
+import { AppearanceProvider } from './theme/AppearanceContext'
 import { AdminPage } from './pages/AdminPage'
 import { AppPreviewPage } from './pages/AppPreviewPage'
 import { LandingPage } from './pages/LandingPage'
@@ -35,7 +36,8 @@ export function App() {
   return (
     <AuthProvider>
       <BrowserRouter>
-        <Routes>
+        <AppearanceProvider>
+          <Routes>
           <Route path="/" element={<LandingPage />} />
           <Route path="/espace" element={<Suspense fallback={<p role="status">Chargement de votre espace…</p>}><HubPage /></Suspense>} />
           <Route path="/espace/parametres" element={<Suspense fallback={<p role="status">Chargement de vos paramètres…</p>}><HubPage view="settings" /></Suspense>} />
@@ -136,7 +138,8 @@ export function App() {
           />
           <Route path="/design-system" element={<Suspense fallback={<p role="status">Chargement du système de design…</p>}><DesignSystem /></Suspense>} />
           <Route path="*" element={<Navigate to="/" replace />} />
-        </Routes>
+          </Routes>
+        </AppearanceProvider>
       </BrowserRouter>
     </AuthProvider>
   )

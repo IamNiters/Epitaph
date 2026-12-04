@@ -1,0 +1,52 @@
+/* Skin: Neumorphism — Soft extruded UI sculpted from the canvas color via dynamic color-mix shadows. */
+
+[data-skin="neumorphism"] .epitaph-landing,
+[data-skin="neumorphism"] .aula-canvas,
+[data-skin="neumorphism"] .ds {
+  background-image: none;
+  background-color: var(--ep-canvas);
+}
+
+[data-skin="neumorphism"] :is(.mat-surface, .glass-panel, .ds-panel, .aula-window) {
+  background: var(--ep-surface);
+  border: 1px solid color-mix(in srgb, var(--ep-border) 35%, transparent);
+  border-radius: var(--ep-radius);
+  box-shadow: var(--ep-shadow-raised);
+  backdrop-filter: none;
+}
+
+[data-skin="neumorphism"] :is(.ds-btn, .btn-secondary) {
+  background: var(--ep-surface);
+  color: var(--ep-text);
+  border: 1px solid color-mix(in srgb, var(--ep-border) 30%, transparent);
+  box-shadow: var(--ep-shadow-raised);
+}
+
+[data-skin="neumorphism"] :is(.ds-btn:active:where(:not(:disabled)), .btn-secondary:active, .ds-btn[aria-pressed="true"], .ds-segment button[aria-pressed="true"]) {
+  box-shadow: var(--ep-shadow-inset);
+  transform: none;
+}
+
+[data-skin="neumorphism"] :is(input:not([type="range"],[type="color"],[type="checkbox"],[type="radio"]), textarea, select, .ds-segment, .ds-flat, .ds-controls > label) {
+  background: var(--ep-canvas);
+  border-color: transparent;
+  box-shadow: var(--ep-shadow-inset);
+}
+
+[data-skin="neumorphism"] .ds-btn.ds-accent,
+[data-skin="neumorphism"] .btn-primary {
+  background: var(--ep-lavender);
+  color: var(--ep-on-lavender);
+  border-color: transparent;
+  box-shadow: var(--ep-shadow-raised);
+}
+
+/* Compact relief inside dense creative toolbars so tiny tool buttons never collide */
+[data-skin="neumorphism"] .ls {
+  --ls-shadow-sm: 2px 2px 5px color-mix(in srgb, var(--ep-canvas) 78%, #000), -2px -2px 5px color-mix(in srgb, var(--ep-canvas) 70%, #fff);
+}
+
+[data-skin="neumorphism"] :focus-visible {
+  outline: 2px solid var(--ep-lavender);
+  outline-offset: 3px;
+}

@@ -1,0 +1,46 @@
+/* Skin: Éditorial — Swiss magazine / typographic notebook: serif display, fine rules, calm paper. */
+
+[data-skin="editorial"] .epitaph-landing,
+[data-skin="editorial"] .aula-canvas {
+  background-image: none;
+  background-color: var(--ep-canvas);
+}
+
+[data-skin="editorial"] :is(h1, h2, .ds-type-heading) {
+  font-family: var(--ep-font-heading);
+  font-weight: 400;
+  letter-spacing: -0.015em;
+}
+
+[data-skin="editorial"] :is(.mat-surface, .glass-panel, .ds-panel, .aula-window) {
+  background: var(--ep-surface);
+  border: 1px solid var(--ep-border);
+  border-radius: var(--ep-radius);
+  box-shadow: var(--ep-shadow-raised);
+  backdrop-filter: none;
+}
+
+[data-skin="editorial"] .ds-hero {
+  background: var(--ep-surface);
+  border: 1px solid var(--ep-border);
+  border-top: 3px solid var(--ep-text);
+}
+
+[data-skin="editorial"] :is(.ds-btn, .btn-primary, .btn-secondary) {
+  border-radius: var(--ep-radius);
+  font-weight: 500;
+}
+
+[data-skin="editorial"] .ds-sidebar nav a[aria-current] {
+  background: transparent;
+  border-color: transparent;
+  border-left: 2px solid var(--ep-text);
+  border-radius: 0;
+  color: var(--ep-text);
+  font-weight: 650;
+}
+
+[data-skin="editorial"] .ds-kicker,
+[data-skin="editorial"] .ds-side-label {
+  letter-spacing: 0.2em;
+}

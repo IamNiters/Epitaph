@@ -5,9 +5,11 @@ import { useEffect, useState } from 'react'
 import { Link, NavLink, useNavigate } from 'react-router-dom'
 import { ArrowRight, Loader2, LogOut, Moon, Sun } from 'lucide-react'
 import { AuthModal } from '../components/AuthModal'
+import { AppearanceSettings } from '../components/settings/AppearanceSettings'
 import { ProviderKeysSettings } from '../components/settings/ProviderKeysSettings'
 import { HUB_APPS, type HubAppItem } from '../components/landing/EpitaphHubShowcase'
 import { useAuth } from '../context/AuthContext'
+import { APP_ACCENT_COLOR } from '../theme/skins'
 import { useTheme } from './graphlabs/useTheme'
 
 /** Apps with a working, account-backed studio. */
@@ -102,7 +104,7 @@ export function HubPage({ view = 'apps' }: { view?: 'apps' | 'settings' }) {
             <nav aria-label="Mon espace" className="flex gap-1 border-b border-stone-200/80 dark:border-white/10 -mt-4">
               {[
                 { to: '/espace', label: 'Applications' },
-                { to: '/espace/parametres', label: 'Clés API et budgets' },
+                { to: '/espace/parametres', label: 'Paramètres' },
               ].map((tab) => (
                 <NavLink
                   key={tab.to}
@@ -122,7 +124,10 @@ export function HubPage({ view = 'apps' }: { view?: 'apps' | 'settings' }) {
             </nav>
 
             {view === 'settings' ? (
-              <ProviderKeysSettings />
+              <div className="flex flex-col gap-10">
+                <AppearanceSettings />
+                <ProviderKeysSettings />
+              </div>
             ) : (
             <>
 
@@ -144,7 +149,13 @@ export function HubPage({ view = 'apps' }: { view?: 'apps' | 'settings' }) {
                     to={`/apps/${app.id}`}
                     className="mat-surface rounded-2xl p-4 flex items-center gap-3 opacity-80 hover:opacity-100 transition-opacity"
                   >
-                    <span className="w-9 h-9 rounded-xl flex items-center justify-center text-stone-900 shrink-0" style={{ backgroundColor: app.accent }}>
+                    <span
+                      className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0"
+                      style={{
+                        backgroundColor: `var(--ep-${APP_ACCENT_COLOR[app.id] ?? 'lavender'}, ${app.accent})`,
+                        color: `var(--ep-on-${APP_ACCENT_COLOR[app.id] ?? 'lavender'}, #18181B)`,
+                      }}
+                    >
                       <app.icon size={16} />
                     </span>
                     <span className="min-w-0">
@@ -175,7 +186,13 @@ function AppCard({ app, to }: { app: HubAppItem; to: string }) {
   return (
     <Link to={to} className="group mat-surface rounded-2xl p-5 flex flex-col gap-4 transition-transform hover:-translate-y-0.5">
       <div className="flex items-center gap-3">
-        <span className="w-11 h-11 rounded-xl flex items-center justify-center text-stone-900 shrink-0" style={{ backgroundColor: app.accent }}>
+        <span
+          className="w-11 h-11 rounded-xl flex items-center justify-center shrink-0"
+          style={{
+            backgroundColor: `var(--ep-${APP_ACCENT_COLOR[app.id] ?? 'lavender'}, ${app.accent})`,
+            color: `var(--ep-on-${APP_ACCENT_COLOR[app.id] ?? 'lavender'}, #18181B)`,
+          }}
+        >
           <app.icon size={20} />
         </span>
         <div className="min-w-0">

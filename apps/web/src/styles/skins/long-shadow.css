@@ -1,0 +1,41 @@
+/* Skin: LongShadow — Crisp flat 2.0 geometry with hard diagonal shadows and mechanical click depth. */
+
+[data-skin="long-shadow"] .epitaph-landing,
+[data-skin="long-shadow"] .aula-canvas {
+  background-image: none;
+  background-color: var(--ep-canvas);
+}
+
+[data-skin="long-shadow"] :is(.mat-surface, .glass-panel, .ds-panel, .aula-window) {
+  background: var(--ep-surface);
+  border: var(--ep-border-width, 1.5px) solid var(--ep-border);
+  border-radius: var(--ep-radius);
+  box-shadow: var(--ep-shadow-raised);
+  backdrop-filter: none;
+}
+
+[data-skin="long-shadow"] :is(.ds-btn, .btn-primary, .btn-secondary) {
+  border: var(--ep-border-width, 1.5px) solid var(--ep-border);
+  border-radius: calc(var(--ep-radius) * 0.75);
+  box-shadow: 3px 3px 0 color-mix(in srgb, var(--ep-border) 34%, transparent);
+  transition: transform var(--ep-duration) ease, box-shadow var(--ep-duration) ease, background-color var(--ep-duration) ease;
+}
+
+[data-skin="long-shadow"][data-theme="dark"] :is(.ds-btn, .btn-primary, .btn-secondary) {
+  box-shadow: 3px 3px 0 #050507;
+}
+
+[data-skin="long-shadow"] :is(.ds-btn:hover:where(:not(:disabled)), .btn-primary:hover, .btn-secondary:hover, .ds-card:hover) {
+  transform: translate(-1px, -1px);
+  box-shadow: 6px 6px 0 color-mix(in srgb, var(--ep-lavender) 55%, var(--ep-border));
+}
+
+[data-skin="long-shadow"] :is(.ds-btn:active:where(:not(:disabled)), .btn-primary:active, .btn-secondary:active) {
+  transform: translate(2px, 2px);
+  box-shadow: 1px 1px 0 color-mix(in srgb, var(--ep-border) 34%, transparent);
+}
+
+[data-skin="long-shadow"] .ds-app-icon {
+  box-shadow: 3px 3px 0 color-mix(in srgb, var(--ep-border) 28%, transparent);
+  border: 1.5px solid var(--ep-border);
+}

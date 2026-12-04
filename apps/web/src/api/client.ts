@@ -25,6 +25,7 @@ export interface User {
   defaultImageModel?: string
   defaultVideoModel?: string
   defaultUpscaleModel?: string
+  uiPreferences?: Record<string, unknown>
   createdAt: string
   updatedAt: string
 }
@@ -36,6 +37,7 @@ export interface UpdateProfilePayload {
   defaultImageModel?: string
   defaultVideoModel?: string
   defaultUpscaleModel?: string
+  uiPreferences?: Record<string, unknown>
 }
 
 export interface SessionResponse {
