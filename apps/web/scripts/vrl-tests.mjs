@@ -22,7 +22,7 @@ const { compileDocument, localCapabilities } = await import(await moduleUrl('com
 const { renderLocal } = await import(await moduleUrl('local'))
 const { documentKey, loadDocument, saveDocument } = await import(await moduleUrl('storage'))
 const { schema } = await import(await moduleUrl('schema'))
-const { vrlPrompt } = await import(await moduleUrl('prompt'))
+const { referenceMedia, vrlPrompt } = await import(await moduleUrl('prompt'))
 
 const schemaFile = new URL('vrl.schema.json', root)
 const schemaText = JSON.stringify(schema, null, 2) + '\n'
@@ -126,14 +126,31 @@ test('stores valid revisions by account and image and detects stale writes', () 
 })
 
 test('« Générer ici » carries a prompt, validates it and only runs through a generation model', () => {
-  const create = (prompt) => ({ op: 'create', region: box(0.25, 0, 0.5, 1), params: { prompt } })
+  const create = (prompt, reference = '') => ({ op: 'create', region: box(0.25, 0, 0.5, 1), params: { prompt, reference } })
   const valid = doc(create('a golden watch on the wrist'))
   assert.deepEqual(core.parseDocument(JSON.parse(core.serializeDocument(valid))), valid)
-  assert.equal(core.createAnnotation('create', global, 0).params.prompt, '')
+  assert.deepEqual(core.createAnnotation('create', global, 0).params, { prompt: '', reference: '' })
   assert.throws(() => core.parseDocument(doc(create('x'.repeat(501)))), /paramètres/)
   assert.throws(() => core.parseDocument(doc({ op: 'create', region: global, params: {} })), /paramètres/)
   assert.throws(() => compileDocument(valid), /Générer depuis ces annotations/)
   const prompt = vrlPrompt(valid, true)
   assert.match(prompt, /1\. Generate inside the rectangular area .*: a golden watch on the wrist\./)
   assert.match(prompt, /change nothing outside this area/)
+  assert.doesNotMatch(prompt, /reference image 3/)
+})
+
+test('« Générer ici » can take an image of the gallery as reference', () => {
+  const create = (prompt, reference) => ({ op: 'create', region: box(0.25, 0, 0.5, 1), params: { prompt, reference } })
+  const watch = doc(create('a watch', 'media-watch'), create('a ring', 'media-ring'), create('a bracelet', 'media-watch'))
+  assert.deepEqual(core.parseDocument(JSON.parse(core.serializeDocument(watch))), watch)
+  assert.throws(() => core.parseDocument(doc(create('a watch', 42))), /paramètres/)
+  assert.deepEqual(referenceMedia(watch), ['media-watch', 'media-ring'])
+  const prompt = vrlPrompt(watch, { marks: 2, media: new Map([['media-watch', 3], ['media-ring', 4]]) })
+  assert.match(prompt, /^Edit the photo in reference image 1\.\nReference image 2 is the same photo with numbered retouching marks/)
+  assert.match(prompt, /1\. Generate .*: a watch, using the item shown in reference image 3 as the visual model/)
+  assert.match(prompt, /2\. Generate .*: a ring, using the item shown in reference image 4 /)
+  assert.match(prompt, /3\. Generate .*: a bracelet, using the item shown in reference image 3 /)
+  // Without room for it (reference not wired), the zone still describes what to create.
+  assert.doesNotMatch(vrlPrompt(watch, { media: new Map() }), /reference image [2-9]/)
+  assert.match(vrlPrompt(watch, false), /^Edit the reference photo\./)
 })

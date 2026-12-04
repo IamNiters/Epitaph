@@ -22,7 +22,10 @@ export function describeRegion(region: Region): string {
     `(from ${pct(b.x)}, ${pct(b.y)} to ${pct(b.x + b.width)}, ${pct(b.y + b.height)} of width/height)`
 }
 
-function action(a: Annotation): string {
+/** Where each image sits among the generator's reference images (1 = the photo to edit). */
+export type ReferenceLayout = { marks?: number; media?: Map<string, number> }
+
+function action(a: Annotation, layout: ReferenceLayout): string {
   const where = describeRegion(a.region)
   switch (a.op) {
     case 'dodge': return `Brighten (+${a.params.ev} EV) ${where}`
@@ -52,18 +55,35 @@ function action(a: Annotation): string {
       return `Extend the canvas (${sides.join(', ')}) and fill the new space consistently with the scene`
     }
     case 'rotate': return `Rotate the image by ${a.params.degrees}°`
-    case 'create': return `Generate ${where.replace(/^in the /, 'inside the ')}: ${a.params.prompt.trim() || 'a natural improvement consistent with the scene'}. Blend it seamlessly with the surrounding lighting, perspective and style, and change nothing outside this area`
+    case 'create': {
+      const ref = a.params.reference ? layout.media?.get(a.params.reference) : undefined
+      return `Generate ${where.replace(/^in the /, 'inside the ')}: ${a.params.prompt.trim() || 'a natural improvement consistent with the scene'}` +
+        (ref ? `, using the item shown in reference image ${ref} as the visual model (its look, shape and details), adapted to the scene's angle, scale and lighting` : '') +
+        '. Blend it seamlessly with the surrounding lighting, perspective and style, and change nothing outside this area'
+    }
     case 'preserve': return `Keep everything ${where} exactly unchanged`
   }
 }
 
-/** Generation prompt that applies a VRL document; `marked` when the numbered marks image is wired too. */
-export function vrlPrompt(doc: VRLDocument, marked: boolean): string {
-  const steps = numbered(doc).map((a, i) => `${i + 1}. ${action(a)}.${a.note?.trim() ? ` Note: ${a.note.trim()}` : ''}`)
+/** Gallery images chosen in « Générer ici » zones, in instruction order, without duplicates. */
+export function referenceMedia(doc: VRLDocument): string[] {
+  return [...new Set(numbered(doc).flatMap((a) => a.op === 'create' && a.params.reference ? [a.params.reference] : []))]
+}
+
+/**
+ * Generation prompt that applies a VRL document. `layout` gives the position
+ * of the numbered marks image and of gallery references among the generator's
+ * reference images (`true`: marks as image 2, the original layout).
+ */
+export function vrlPrompt(doc: VRLDocument, layout: ReferenceLayout | boolean): string {
+  const refs: ReferenceLayout = layout === true ? { marks: 2 } : layout === false ? {} : layout
+  const steps = numbered(doc).map((a, i) => `${i + 1}. ${action(a, refs)}.${a.note?.trim() ? ` Note: ${a.note.trim()}` : ''}`)
+  const several = refs.marks !== undefined || (refs.media?.size ?? 0) > 0
   return [
-    marked
-      ? 'Edit the photo in reference image 1. Reference image 2 is the same photo with numbered retouching marks: use it only to locate the areas, and do not reproduce any outline, number or label in the result.'
-      : 'Edit the reference photo.',
+    several ? 'Edit the photo in reference image 1.' : 'Edit the reference photo.',
+    ...(refs.marks !== undefined
+      ? [`Reference image ${refs.marks} is the same photo with numbered retouching marks: use it only to locate the areas, and do not reproduce any outline, number or label in the result.`]
+      : []),
     'Apply these retouching instructions (VRL), in order:',
     ...steps,
     'Keep everything else identical: same subject, identity, pose, framing, lighting and style, photorealistic.',

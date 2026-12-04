@@ -39,7 +39,7 @@ import {
 } from './graph'
 import { NodeCard, type PortGrab } from './nodes'
 import type { VRLDocument } from '../../vrl/core'
-import { vrlPrompt } from '../../vrl/prompt'
+import { referenceMedia, vrlPrompt } from '../../vrl/prompt'
 
 type Tool = 'select' | 'hand' | 'cut'
 
@@ -476,7 +476,15 @@ export function GraphCanvas({
       (twoRefs(preferred) ? preferred : catalog.find((m) => m.kind === 'image' && twoRefs(m))) ??
       catalog.find((m) => takesRefs(m)) ?? preferred
     const options = model && model === fromOrigin ? carryOptions(model, origin?.options ?? {}) : defaultOptions(model)
-    const withMarks = (model?.imageInputs?.max ?? 0) >= 2
+    // Reference images: 1 the photo; then the gallery images chosen in
+    // « Générer ici » zones (asked for explicitly) and the marks image, as
+    // far as the model takes them.
+    const capacity = model?.imageInputs?.max ?? 0
+    const gallery = referenceMedia(doc).filter((id) => media?.some((m) => m.id === id && m.kind === 'image'))
+      .slice(0, Math.max(0, capacity - 1))
+    const withMarks = capacity - 1 - gallery.length >= 1
+    const firstRef = withMarks ? 3 : 2
+    const layout = { marks: withMarks ? 2 : undefined, media: new Map(gallery.map((id, i) => [id, firstRef + i])) }
 
     const add = (key: AddableKey, position: Point, patch: (n: GraphNode) => GraphNode = (n) => n) => {
       const [node, nodeCounters] = makeNode(g, key, position)
@@ -490,8 +498,10 @@ export function GraphCanvas({
       ? add('media', { x: x0, y: y0 + 300 }, (n) => n.type === 'image'
         ? { ...n, data: { mediaId: markedMedia.id, name: markedMedia.originalFilename } } : n)
       : null
-    const text = add('prompt', { x: x0, y: y0 + (withMarks ? 600 : 300) }, (n) =>
-      n.type === 'prompt' ? { ...n, data: { text: vrlPrompt(doc, withMarks) } } : n)
+    const refs = gallery.map((id, i) => add('media', { x: x0, y: y0 + (withMarks ? 600 : 300) + i * 300 }, (n) =>
+      n.type === 'image' ? { ...n, data: { mediaId: id, name: media?.find((m) => m.id === id)?.originalFilename } } : n))
+    const text = add('prompt', { x: x0, y: y0 + (withMarks ? 600 : 300) + refs.length * 300 }, (n) =>
+      n.type === 'prompt' ? { ...n, data: { text: vrlPrompt(doc, layout) } } : n)
     const gen = add('image', { x: x0 + NODE_WIDTH + 140, y: y0 + 120 }, (n) =>
       n.type === 'generate' && model ? { ...n, data: { ...n.data, model: model.id, options } } : n)
     const out = add('output', { x: x0 + 2 * (NODE_WIDTH + 140), y: y0 + 120 })
@@ -501,6 +511,9 @@ export function GraphCanvas({
     if (images) {
       g = connect(g, { source: original.id, sourceHandle: 'image', target: gen.id, targetHandle: 'images' }, images.max)
       if (marks) g = connect(g, { source: marks.id, sourceHandle: 'image', target: gen.id, targetHandle: 'images' }, images.max)
+      for (const ref of refs) {
+        g = connect(g, { source: ref.id, sourceHandle: 'image', target: gen.id, targetHandle: 'images' }, images.max)
+      }
     }
     if (ports.some((p) => p.id === 'prompt')) {
       g = connect(g, { source: text.id, sourceHandle: 'prompt', target: gen.id, targetHandle: 'prompt' })

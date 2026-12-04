@@ -1409,10 +1409,15 @@
                   "prompt": {
                     "type": "string",
                     "maxLength": 500
+                  },
+                  "reference": {
+                    "type": "string",
+                    "maxLength": 128
                   }
                 },
                 "required": [
-                  "prompt"
+                  "prompt",
+                  "reference"
                 ]
               },
               "order": {
