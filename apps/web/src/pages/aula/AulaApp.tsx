@@ -10,6 +10,8 @@ import { useAuth } from '../../context/AuthContext'
 import { useTheme } from '../graphlabs/useTheme'
 import { AssignmentPage } from './AssignmentPage'
 import { ClassPage } from './ClassPage'
+import { courseLibraryUrl } from './ClassCourses'
+import { CourseLibrary } from './CourseLibrary'
 import { HomePage } from './HomePage'
 import { OrganizationPage } from './OrganizationPage'
 import { aulaHome, WorkspaceNav } from './WorkspaceNav'
@@ -23,7 +25,9 @@ export function AulaApp() {
   const [theme, toggleTheme] = useTheme()
   const [authMode, setAuthMode] = useState<'login' | 'register' | null>(null)
   const { pathname, hash } = useLocation()
-  const reading = useMatch('/apps/aula/espace/classes/:id/cours/:courseId/*')
+  const classReading = useMatch('/apps/aula/espace/classes/:id/cours/:courseId/*')
+  const libraryReading = useMatch(`${courseLibraryUrl}/:courseId/*`)
+  const reading = classReading ?? libraryReading
   const classRoute = useMatch('/apps/aula/espace/classes/:id/*')
   const orgRoute = useMatch('/apps/aula/espace/organisations/:id')
   const assignment = useMatch('/apps/aula/espace/devoirs/:id')
@@ -103,6 +107,8 @@ export function AulaApp() {
             <Route path="organisations/:id" element={<OrganizationPage />} />
             <Route path="classes/:id" element={<ClassPage />} />
             <Route path="classes/:id/cours/:courseId/*" element={<Suspense fallback={<Loading />}><CoursePage /></Suspense>} />
+            <Route path="bibliotheque" element={<CourseLibrary key={user.id} />} />
+            <Route path="bibliotheque/:courseId/*" element={<Suspense fallback={<Loading />}><CoursePage /></Suspense>} />
             <Route path="devoirs/:id" element={<AssignmentPage assignment={assignmentDetail} />} />
             <Route path="*" element={<HomePage classes={classes} orgs={organizations} />} />
           </Routes>

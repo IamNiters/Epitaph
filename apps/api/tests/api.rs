@@ -1488,6 +1488,275 @@ async fn class_with(app: &TestApp, teacher: &str, students: &[&str]) -> String {
 }
 
 #[sqlx::test]
+async fn aula_course_library_shares_with_establishments_and_classes(db: PgPool) {
+    let app = spawn_app(db, None, |_| {}).await;
+    let manager = app.signup("library-manager@example.com").await;
+    let teacher = app.signup("library-teacher@example.com").await;
+    let student = app.signup("library-student@example.com").await;
+    let class = class_with(&app, &manager, &[&student]).await;
+    let classroom = app
+        .get(&format!("/api/v1/classes/{class}"), &manager)
+        .await
+        .json();
+    let org = classroom["organizationId"].as_str().unwrap();
+    let membership = app
+        .post(
+            &format!("/api/v1/organizations/{org}/members"),
+            &manager,
+            json!({"email": "library-teacher@example.com", "role": "teacher"}),
+        )
+        .await;
+    assert_eq!(membership.status, StatusCode::CREATED);
+
+    let library = "/api/v1/course-library";
+    assert_eq!(
+        app.get(library, &student).await.status,
+        StatusCode::FORBIDDEN
+    );
+    let created = app
+        .post(
+            library,
+            &teacher,
+            json!({"title": "Cadrage", "description": "Exercices"}),
+        )
+        .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{:?}", created.json());
+    let course = id(&created.json());
+    let personal = format!("{library}/{course}");
+    assert_eq!(
+        app.get(&personal, &manager).await.status,
+        StatusCode::NOT_FOUND
+    );
+    let lesson = app
+        .post(
+            &format!("{personal}/lessons"),
+            &teacher,
+            json!({"title": "Plan large", "content": "Observer le décor.", "minutes": 10}),
+        )
+        .await;
+    assert_eq!(lesson.status, StatusCode::CREATED, "{:?}", lesson.json());
+    let lesson_id = id(&lesson.json());
+    let updated = app
+        .put_json(
+            &format!("{personal}/lessons/{lesson_id}"),
+            &teacher,
+            json!({"title": "Plan général", "content": "Observer le décor.", "minutes": 10}),
+        )
+        .await;
+    assert_eq!(
+        updated.status,
+        StatusCode::NO_CONTENT,
+        "{:?}",
+        updated.json()
+    );
+    assert_eq!(app.get(&personal, &teacher).await.json()["canEdit"], true);
+
+    let copied = app
+        .post(
+            &format!("/api/v1/courses/{course}/copies"),
+            &teacher,
+            json!({"organizationIds": [org]}),
+        )
+        .await;
+    assert_eq!(copied.status, StatusCode::OK, "{:?}", copied.json());
+    assert_eq!(copied.json(), json!({"created": 1, "existing": 0}));
+    let shared = app.get(library, &manager).await.json();
+    assert_eq!(shared[0]["organizationId"], org);
+    let shared_id = id(&shared[0]);
+    let shared_path = format!("{library}/{shared_id}");
+    assert_eq!(
+        app.get(&shared_path, &manager).await.json()["canEdit"],
+        true
+    );
+    assert_eq!(
+        app.get(&shared_path, &teacher).await.json()["canEdit"],
+        false
+    );
+    assert_eq!(
+        app.call(
+            Method::PATCH,
+            &shared_path,
+            Some(&teacher),
+            Some(json!({"title": "Autre titre"}))
+        )
+        .await
+        .status,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        app.get(&format!("/api/v1/classes/{class}/courses"), &student)
+            .await
+            .json(),
+        json!([])
+    );
+
+    let assigned = app
+        .post(
+            &format!("/api/v1/courses/{shared_id}/copies"),
+            &manager,
+            json!({"classIds": [class], "publish": true}),
+        )
+        .await;
+    assert_eq!(assigned.status, StatusCode::OK, "{:?}", assigned.json());
+    let visible = app
+        .get(&format!("/api/v1/classes/{class}/courses"), &student)
+        .await
+        .json();
+    assert_eq!(visible[0]["title"], "Cadrage");
+    assert_eq!(visible[0]["published"], true);
+    assert_eq!(visible[0]["lessonCount"], 1);
+}
+
+#[sqlx::test]
+async fn aula_course_library_copies_legacy_courses_across_classes_without_progress(db: PgPool) {
+    let app = spawn_app(db.clone(), None, |_| {}).await;
+    let owner = app.signup("copy-owner@example.com").await;
+    let other = app.signup("copy-other@example.com").await;
+    let student = app.signup("copy-student@example.com").await;
+    let admin = app.signup("copy-admin@example.com").await;
+    let source = class_with(&app, &owner, &[&student]).await;
+    let source_org = app
+        .get(&format!("/api/v1/classes/{source}"), &owner)
+        .await
+        .json()["organizationId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let adjacent = app
+        .post(
+            &format!("/api/v1/organizations/{source_org}/classes"),
+            &owner,
+            json!({"name": "Autre classe"}),
+        )
+        .await;
+    assert_eq!(adjacent.status, StatusCode::CREATED);
+    let adjacent = id(&adjacent.json());
+    let target = class_with(&app, &other, &[&student]).await;
+    let target_class = app
+        .get(&format!("/api/v1/classes/{target}"), &other)
+        .await
+        .json();
+    let target_org = target_class["organizationId"].as_str().unwrap();
+    let source_collection = format!("/api/v1/classes/{source}/courses");
+    let created = app
+        .post(&source_collection, &owner, json!({"title": "Mouvement"}))
+        .await;
+    assert_eq!(created.status, StatusCode::CREATED);
+    let course = id(&created.json());
+    let source_path = format!("{source_collection}/{course}");
+    let lesson = json!({"title": "Caméra", "content": "Étudier le mouvement.", "minutes": 12});
+    let added = app
+        .post(&format!("{source_path}/lessons"), &owner, lesson)
+        .await;
+    assert_eq!(added.status, StatusCode::CREATED, "{:?}", added.json());
+    let lesson_id = id(&added.json());
+    assert_eq!(
+        app.call(
+            Method::PATCH,
+            &source_path,
+            Some(&owner),
+            Some(json!({"published": true}))
+        )
+        .await
+        .status,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        app.put_json(
+            &format!("{source_path}/lessons/{lesson_id}/completion"),
+            &student,
+            json!({})
+        )
+        .await
+        .status,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        app.get(&source_path, &student).await.json()["course"]["completedCount"],
+        1
+    );
+
+    let endpoint = format!("/api/v1/courses/{course}/copies");
+    let destinations = json!({"classIds": [adjacent, target], "organizationIds": [target_org], "saveToLibrary": true});
+    assert_eq!(
+        app.post(&endpoint, &owner, destinations.clone())
+            .await
+            .status,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        app.get(&format!("/api/v1/classes/{adjacent}/courses"), &owner)
+            .await
+            .json(),
+        json!([])
+    );
+    assert_eq!(
+        app.post(&endpoint, &student, destinations.clone())
+            .await
+            .status,
+        StatusCode::FORBIDDEN
+    );
+    sqlx::query("UPDATE users SET role = 'admin' WHERE email = 'copy-admin@example.com'")
+        .execute(&db)
+        .await
+        .unwrap();
+
+    let (a, b) = tokio::join!(
+        app.post(&endpoint, &admin, destinations.clone()),
+        app.post(&endpoint, &admin, destinations),
+    );
+    assert_eq!(a.status, StatusCode::OK, "{:?}", a.json());
+    assert_eq!(b.status, StatusCode::OK, "{:?}", b.json());
+    assert_eq!(
+        a.json()["created"].as_u64().unwrap() + b.json()["created"].as_u64().unwrap(),
+        4
+    );
+    assert_eq!(
+        a.json()["existing"].as_u64().unwrap() + b.json()["existing"].as_u64().unwrap(),
+        4
+    );
+
+    let target_collection = format!("/api/v1/classes/{target}/courses");
+    assert_eq!(
+        app.get(&target_collection, &student).await.json(),
+        json!([])
+    );
+    let copied = app.get(&target_collection, &other).await.json();
+    assert_eq!(copied.as_array().unwrap().len(), 1);
+    let target_path = format!("{target_collection}/{}", id(&copied[0]));
+    let target_detail = app.get(&target_path, &other).await.json();
+    assert_eq!(target_detail["course"]["title"], "Mouvement");
+    assert_eq!(target_detail["course"]["published"], false);
+    assert_ne!(target_detail["lessons"][0]["id"], lesson_id);
+    assert_eq!(
+        target_detail["lessons"][0]["content"],
+        "Étudier le mouvement."
+    );
+    assert_eq!(target_detail["lessons"][0]["minutes"], 12);
+    assert_eq!(
+        app.call(
+            Method::PATCH,
+            &target_path,
+            Some(&other),
+            Some(json!({"published": true}))
+        )
+        .await
+        .status,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        app.get(&target_path, &student).await.json()["course"]["completedCount"],
+        0
+    );
+    let personal = app.get("/api/v1/course-library", &admin).await.json();
+    assert!(personal[0]["organizationId"].is_null());
+    assert_eq!(personal[0]["title"], "Mouvement");
+    let shared = app.get("/api/v1/course-library", &other).await.json();
+    assert_eq!(shared[0]["organizationId"], target_org);
+    assert_eq!(shared[0]["lessonCount"], 1);
+}
+
+#[sqlx::test]
 async fn prompt_assistant_needs_a_language_model(db: PgPool) {
     let app = spawn_with_llm(db, None).await;
     let alice = app.signup("chat-none@example.com").await;

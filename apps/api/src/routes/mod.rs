@@ -204,6 +204,24 @@ pub fn router(state: AppState) -> Router {
             axum::routing::put(courses::complete),
         )
         .route(
+            "/course-library",
+            get(courses::list_library).post(courses::create_library),
+        )
+        .route("/course-library/destinations", get(courses::destinations))
+        .route(
+            "/course-library/{course}",
+            get(courses::get).patch(courses::update),
+        )
+        .route(
+            "/course-library/{course}/lessons",
+            post(courses::add_lesson),
+        )
+        .route(
+            "/course-library/{course}/lessons/{lesson}",
+            axum::routing::put(courses::update_lesson),
+        )
+        .route("/courses/{course}/copies", post(courses::copy))
+        .route(
             "/classes/{id}/members",
             get(education::list_class_members).post(education::add_class_member),
         )

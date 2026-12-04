@@ -270,7 +270,7 @@ pub struct Class {
 }
 
 /// Effective class role: class membership, or `teacher` for org owners/admins.
-const EFFECTIVE_ROLE: &str =
+pub(crate) const EFFECTIVE_ROLE: &str =
     "CASE WHEN om.role IN ('owner', 'admin') THEN 'teacher' ELSE cm.role END";
 
 fn class_select(user_param: u8) -> String {

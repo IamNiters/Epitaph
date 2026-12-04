@@ -1,7 +1,8 @@
-import { BookOpen, Building2, ChevronRight, ClipboardList, GraduationCap, LayoutDashboard, LayoutGrid, Users } from 'lucide-react'
-import { Link, useLocation, useMatch, useSearchParams } from 'react-router-dom'
+import { BookOpen, Building2, ChevronRight, ClipboardList, GraduationCap, LayoutDashboard, LayoutGrid, Library, Users } from 'lucide-react'
+import { Link, NavLink, useLocation, useMatch, useSearchParams } from 'react-router-dom'
 import type { Classroom, Organization } from '../../api/education'
 import type { User } from '../../api/client'
+import { courseLibraryUrl } from './ClassCourses'
 
 export const aulaHome = '/apps/aula/espace'
 
@@ -14,6 +15,8 @@ export function WorkspaceNav({ classes, organizations, user, classId, assignment
   const classroom = classes.find(item => item.id === classId)
   const currentOrg = organizations.find(item => item.id === (selectedOrg ?? classroom?.organizationId))
   const activeClasses = classes.filter(item => !item.archived && (!currentOrg || item.organizationId === currentOrg.id))
+  const canUseLibrary = user.role === 'admin' || user.role === 'teacher'
+    || organizations.some(item => item.myRole !== 'student') || classes.some(item => item.myRole === 'teacher')
   const isHome = pathname.replace(/\/$/, '') === aulaHome
   const classPath = classroom && `${aulaHome}/classes/${classroom.id}`
   const view = params.get('vue')
@@ -32,6 +35,7 @@ export function WorkspaceNav({ classes, organizations, user, classId, assignment
     <nav aria-label="Navigation Aula" className="aula-workspace-links">
       <Link to={aulaHome} aria-current={isHome && !hash ? 'page' : undefined}><LayoutDashboard size={17} /> Tableau de bord</Link>
       <Link to={`${aulaHome}#classes`} aria-current={isHome && hash === '#classes' ? 'location' : undefined}><LayoutGrid size={17} /> Classes & promotions</Link>
+      {canUseLibrary && <NavLink to={courseLibraryUrl}><Library size={17} /> Bibliothèque de cours</NavLink>}
       {classPath && <>
         <Link to={classPath} aria-current={classView === 'cours' ? 'page' : undefined}><BookOpen size={17} /> Parcours & cours</Link>
         <Link to={`${classPath}?vue=devoirs`} aria-current={classView === 'devoirs' ? 'page' : undefined}><ClipboardList size={17} /> Projets & devoirs</Link>

@@ -1,10 +1,10 @@
 import { useEffect, useState, type MouseEvent } from 'react'
 import { Link, useMatch, useNavigate, useParams } from 'react-router-dom'
-import { ArrowLeft, ArrowRight, BookOpen, Check, ChevronDown, Circle, Clock3, Eye, Pencil, Plus, Save, Target } from 'lucide-react'
+import { ArrowLeft, ArrowRight, BookOpen, Check, ChevronDown, Circle, Clock3, Copy, Eye, Pencil, Plus, Save, Target } from 'lucide-react'
 import { completeLesson, createLesson, getCourse, updateCourse, updateLesson, type Lesson, type LessonContent } from '../../api/courses'
-import { getClass } from '../../api/education'
 import { useAuth } from '../../context/AuthContext'
-import { courseUrl } from './ClassCourses'
+import { courseLibraryUrl, courseUrl } from './ClassCourses'
+import { CopyCourseDialog } from './CopyCourseDialog'
 import { LessonBlockEditor, LessonBlockView, newLessonBlock, readLessonBlocks, saveLessonBlocks, type LessonBlock } from './LessonBlocks'
 import { Badge, Button, Empty, ErrorNote, Field, Loading, Modal, useAction, useLoad } from './ui'
 
@@ -18,23 +18,25 @@ function draftFromLesson(lesson: Lesson): LessonDraft {
 }
 
 export function CoursePage() {
-  const { id = '', courseId = '' } = useParams()
-  const lessonId = useMatch('/apps/aula/espace/classes/:id/cours/:courseId/lecons/:lessonId')?.params.lessonId
-  return <CourseWorkspace key={`${id}/${courseId}`} classId={id} courseId={courseId} lessonId={lessonId} />
+  const { id, courseId = '' } = useParams()
+  const classLesson = useMatch('/apps/aula/espace/classes/:id/cours/:courseId/lecons/:lessonId')
+  const libraryLesson = useMatch(`${courseLibraryUrl}/:courseId/lecons/:lessonId`)
+  return <CourseWorkspace key={`${id}/${courseId}`} classId={id ?? null} courseId={courseId} lessonId={(classLesson ?? libraryLesson)?.params.lessonId} />
 }
 
-function CourseWorkspace({ classId, courseId, lessonId }: { classId: string; courseId: string; lessonId?: string }) {
+function CourseWorkspace({ classId, courseId, lessonId }: { classId: string | null; courseId: string; lessonId?: string }) {
   const navigate = useNavigate()
-  const classroom = useLoad(() => getClass(classId), [classId])
   const detail = useLoad(() => getCourse(classId, courseId), [classId, courseId])
   const base = courseUrl(classId, courseId)
   const lessonUrl = (id: string) => `${base}/lecons/${id}`
-  const teaching = classroom.data?.myRole === 'teacher'
+  const teaching = detail.data?.canEdit === true
   const [pinnedLesson, setPinnedLesson] = useState<string>()
   const [courseEdit, setCourseEdit] = useState<{ title: string; description: string } | null>(null)
   const [lessonEdit, setLessonEdit] = useState<LessonDraft | null>(null)
   const [editorVersion, setEditorVersion] = useState(0)
   const [showPreview, setShowPreview] = useState(false)
+  const [copyOpen, setCopyOpen] = useState(false)
+  const [copyResult, setCopyResult] = useState<{ created: number; existing: number }>()
   const [previewCompleted, setPreviewCompleted] = useState<Set<string>>(() => new Set())
   const saveCourse = useAction()
   const saveLesson = useAction()
@@ -49,9 +51,11 @@ function CourseWorkspace({ classId, courseId, lessonId }: { classId: string; cou
     return () => window.removeEventListener('beforeunload', warn)
   }, [hasDraft])
 
-  if ((!detail.data && detail.loading) || (!classroom.data && classroom.loading)) return <Loading />
-  if (!detail.data || !classroom.data) return <ErrorNote message={detail.error ?? classroom.error ?? 'Cours introuvable.'} />
-  const { course, lessons } = detail.data
+  if (!detail.data && detail.loading) return <Loading />
+  if (!detail.data) return <ErrorNote message={detail.error ?? 'Cours introuvable.'} />
+  const { course, lessons, hasClassAccess, libraryOrganizationId } = detail.data
+  const backToClass = classId && hasClassAccess
+  const libraryReadOnly = classId === null && !teaching
   const preview = teaching && showPreview
   const builder = teaching && !preview
   const savedId = lessonId ?? pinnedLesson ?? lessons.find(lesson => !lesson.completed)?.id ?? lessons[0]?.id
@@ -149,22 +153,28 @@ function CourseWorkspace({ classId, courseId, lessonId }: { classId: string; cou
   return <div className="aula-reader">
     <header className="aula-course-toolbar flex flex-wrap items-center justify-between gap-3">
       <div className="min-w-0">
-        <Link to={`/apps/aula/espace/classes/${classId}`} onClick={event => followLesson(event)} className="inline-flex items-center gap-2 text-xs text-stone-600 hover:underline dark:text-stone-300"><ArrowLeft size={15} /> Retour aux cours</Link>
+        <Link to={backToClass ? `/apps/aula/espace/classes/${classId}` : courseLibraryUrl} onClick={event => followLesson(event)} className="inline-flex items-center gap-2 text-xs text-stone-600 hover:underline dark:text-stone-300"><ArrowLeft size={15} /> {backToClass ? 'Retour aux cours' : 'Retour à la bibliothèque'}</Link>
         <p className="break-words text-base font-semibold tracking-tight">{course.title}</p>
       </div>
       {teaching && <div className="flex flex-wrap items-center gap-2">
-        <Badge tone={course.published ? 'accent' : 'neutral'}>{course.published ? 'Publié' : 'Brouillon'}</Badge>
+        {classId && <Badge tone={course.published ? 'accent' : 'neutral'}>{course.published ? 'Publié' : 'Brouillon'}</Badge>}
         <div className="aula-course-modes" role="group" aria-label="Mode du cours">
           <button type="button" aria-pressed={builder} onClick={() => setShowPreview(false)}><Pencil size={15} /> Éditeur</button>
           <button type="button" aria-pressed={preview} onClick={() => setShowPreview(true)}><Eye size={16} /> Aperçu étudiant</button>
         </div>
         {builder && <><Button onClick={() => setCourseEdit({ title: course.title, description: course.description })}>Paramètres du cours</Button>
-        <Button disabled={Boolean(lessonEdit) || (!course.published && !lessons.length)} pending={publish.pending} onClick={() => void publish.run(async () => {
+        <Button disabled={Boolean(lessonEdit)} onClick={() => { setCopyResult(undefined); setCopyOpen(true) }}><Copy size={15} /> {classId ? 'Dupliquer' : 'Affecter le cours'}</Button>
+        {classId && <Button disabled={Boolean(lessonEdit) || (!course.published && !lessons.length)} pending={publish.pending} onClick={() => void publish.run(async () => {
           await updateCourse(classId, courseId, { published: !course.published })
           await detail.reload()
-        })}>{course.published ? 'Repasser en brouillon' : 'Publier le cours'}</Button></>}
+        })}>{course.published ? 'Repasser en brouillon' : 'Publier le cours'}</Button>}</>}
       </div>}
+      {libraryReadOnly && <Button onClick={() => { setCopyResult(undefined); setCopyOpen(true) }}><Copy size={15} /> Affecter le cours</Button>}
     </header>
+    {copyResult && <p role="status" className="px-4 pt-3 text-sm text-stone-700 dark:text-stone-200">
+      {copyResult.created > 0 && `${copyResult.created} copie${copyResult.created > 1 ? 's créées' : ' créée'}.`}
+      {copyResult.existing > 0 && ` ${copyResult.existing} destination${copyResult.existing > 1 ? 's possédaient' : ' possédait'} déjà une copie.`}
+    </p>}
     {(publish.error ?? detail.error) && <div className="px-4 pt-3"><ErrorNote message={publish.error ?? detail.error} /></div>}
     <div className="aula-course-grid">
         <aside className="aula-course-side aula-course-outline"><div className="aula-course-side-inner">
@@ -173,7 +183,7 @@ function CourseWorkspace({ classId, courseId, lessonId }: { classId: string; cou
           {course.description && <p className="mb-3 whitespace-pre-wrap break-words text-xs text-stone-600 dark:text-stone-300">{course.description}</p>}
           {outline}
           {builder && <Button className="mt-3" onClick={addLesson}><Plus size={15} /> Nouvelle leçon</Button>}
-          {!builder && <p className="mt-4 border-t border-stone-200 pt-3 text-xs text-stone-600 dark:border-white/10 dark:text-stone-400">{completed} / {program.length} leçons terminées</p>}
+          {!builder && !libraryReadOnly && <p className="mt-4 border-t border-stone-200 pt-3 text-xs text-stone-600 dark:border-white/10 dark:text-stone-400">{completed} / {program.length} leçons terminées</p>}
         </div></aside>
         <details key={`programme-${currentId}`} className="aula-course-mobile aula-highlight">
           <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-sm font-semibold"><span>Programme · {program.length} leçons</span><ChevronDown size={16} /></summary>
@@ -212,16 +222,16 @@ function CourseWorkspace({ classId, courseId, lessonId }: { classId: string; cou
             <LessonBlockEditor key={editorVersion} blocks={blocks} onChange={blocks => setLessonEdit({ ...draft, blocks, blocksChanged: true })} />
           </fieldset>
           {course.published && <p className="text-xs text-stone-600 dark:text-stone-300">Les changements enregistrés sont visibles immédiatement par les élèves.</p>}
-        </form> : lesson ? <LessonReader key={`lecture-${lesson.id}`} lesson={lesson} blocks={blocks} index={index} count={program.length} preview={preview}
+        </form> : lesson ? <LessonReader key={`lecture-${lesson.id}`} lesson={lesson} blocks={blocks} index={index} count={program.length} preview={preview || libraryReadOnly}
           previousUrl={previous ? lessonUrl(previous.id) : undefined} nextUrl={next ? lessonUrl(next.id) : undefined}
           onPrevious={event => followLesson(event, previous?.id)} onNext={event => followLesson(event, next?.id)}
           pending={complete.pending} completionError={complete.error}
-          onComplete={() => {
+          onComplete={libraryReadOnly ? undefined : () => {
             if (preview) {
               setPreviewCompleted(previous => new Set(previous).add(lesson.id))
               return
             }
-            void complete.run(async () => {
+            if (classId) void complete.run(async () => {
               await completeLesson(classId, courseId, lesson.id)
               if (!lessonId) setPinnedLesson(lesson.id)
               await detail.reload()
@@ -232,8 +242,8 @@ function CourseWorkspace({ classId, courseId, lessonId }: { classId: string; cou
             {builder && !program.length && <div className="mt-3"><Button variant="primary" onClick={addLesson}><Plus size={16} /> Nouvelle leçon</Button></div>}
           </Empty></div>}
         <aside className="aula-course-side aula-course-progress"><div className="aula-course-side-inner">
-          <h2 className="aula-rail-heading">{builder ? 'Repères du cours' : 'Votre progression'}</h2>
-          {!builder && <>
+          <h2 className="aula-rail-heading">{builder || libraryReadOnly ? 'Repères du cours' : 'Votre progression'}</h2>
+          {!builder && !libraryReadOnly && <>
             <div className="flex items-center justify-between gap-2 text-xs text-stone-600 dark:text-stone-300"><span>{completed} sur {program.length} leçons</span><strong>{percent} %</strong></div>
             <progress aria-label="Progression du cours" max={100} value={percent} className="aula-course-gauge mt-2" />
           </>}
@@ -250,6 +260,8 @@ function CourseWorkspace({ classId, courseId, lessonId }: { classId: string; cou
         </div></aside>
       </div>
 
+    {copyOpen && <CopyCourseDialog courseId={courseId} classId={classId} organizationId={libraryOrganizationId} lessonCount={course.lessonCount}
+      onClose={() => setCopyOpen(false)} onCopied={result => { setCopyOpen(false); setCopyResult(result) }} />}
     {courseEdit && <Modal open title="Modifier le cours" onClose={() => setCourseEdit(null)} submitLabel="Enregistrer" pending={saveCourse.pending} error={saveCourse.error} onSubmit={async () => {
       await saveCourse.run(async () => {
         await updateCourse(classId, courseId, courseEdit)
@@ -266,7 +278,7 @@ function CourseWorkspace({ classId, courseId, lessonId }: { classId: string; cou
 function LessonReader({ lesson, blocks, index, count, preview, previousUrl, nextUrl, onPrevious, onNext, pending, completionError, onComplete }: {
   lesson: Lesson; blocks: LessonBlock[]; index: number; count: number; preview: boolean; previousUrl?: string; nextUrl?: string;
   onPrevious: (event: MouseEvent<HTMLAnchorElement>) => void; onNext: (event: MouseEvent<HTMLAnchorElement>) => void;
-  pending: boolean; completionError: string | null; onComplete: () => void;
+  pending: boolean; completionError: string | null; onComplete?: () => void;
 }) {
   const { user } = useAuth()
   const objectives = lesson.objectives.split(/\r?\n/).map(line => line.trim()).filter(Boolean)
@@ -287,8 +299,8 @@ function LessonReader({ lesson, blocks, index, count, preview, previousUrl, next
         {blocks.map(block => <LessonBlockView key={block.id} block={block} lessonId={lesson.id} preview={preview} studentId={user?.id} />)}
       </div>
       <footer className="grid gap-3 border-t border-stone-200 pt-5 dark:border-white/10">
-        {lesson.completed ? <p className="inline-flex items-center gap-2 text-sm font-semibold text-emerald-700 dark:text-emerald-400"><Check size={17} /> Leçon terminée</p> :
-          <div><Button variant="primary" onClick={onComplete} pending={pending}><Check size={16} /> Marquer comme terminée</Button></div>}
+        {onComplete && (lesson.completed ? <p className="inline-flex items-center gap-2 text-sm font-semibold text-emerald-700 dark:text-emerald-400"><Check size={17} /> Leçon terminée</p> :
+          <div><Button variant="primary" onClick={onComplete} pending={pending}><Check size={16} /> Marquer comme terminée</Button></div>)}
         <ErrorNote message={completionError} />
         <nav className="flex flex-wrap gap-2" aria-label="Navigation entre les leçons">
           {previousUrl && <Link className={linkStyle} to={previousUrl} onClick={onPrevious}><ArrowLeft size={16} /> Précédente</Link>}

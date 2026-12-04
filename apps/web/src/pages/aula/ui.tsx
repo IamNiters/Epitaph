@@ -289,6 +289,7 @@ export function Modal({
   children,
   submitLabel,
   pending,
+  submitDisabled,
   error,
 }: {
   title: string
@@ -299,6 +300,7 @@ export function Modal({
   children: ReactNode
   submitLabel: string
   pending?: boolean
+  submitDisabled?: boolean
   error?: string | null
 }) {
   useEffect(() => {
@@ -334,7 +336,7 @@ export function Modal({
           <Button variant="ghost" onClick={onClose}>
             Annuler
           </Button>
-          <Button type="submit" variant="primary" pending={pending}>
+          <Button type="submit" variant="primary" pending={pending} disabled={submitDisabled}>
             {submitLabel}
           </Button>
         </div>
