@@ -120,6 +120,16 @@ async fn run(state: AppState, socket: WebSocket, room: Uuid, mut me: Peer) {
                     }
                     Ok(Event::Relay { from, payload }) if from != me.conn_id => payload.to_string(),
                     Ok(Event::Relay { .. }) => continue,
+                    Ok(Event::Access(user))
+                        if matches!(me.role, "editor" | "viewer")
+                            && user.is_none_or(|u| u == me.user_id) =>
+                    {
+                        let _ = sink
+                            .send(Message::Text(json!({ "t": "access" }).to_string().into()))
+                            .await;
+                        break;
+                    }
+                    Ok(Event::Access(_)) => continue,
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
                         // Missed patches: ask the client to reload the graph.
                         json!({ "t": "resync" }).to_string()

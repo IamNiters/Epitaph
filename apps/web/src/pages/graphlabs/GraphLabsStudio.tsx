@@ -73,6 +73,9 @@ type SaveState = 'idle' | 'saving' | 'saved' | 'error'
 const POLL_MS = 3000
 const AUTOSAVE_MS = 900
 const PERMISSIONS_REFRESH_MS = 15_000
+const SHARED_REFRESH_MS = 20_000
+/** Value of the « ← Mes workflows » entry of the workflow select, while visiting a shared one. */
+const MY_WORKFLOWS = '__mine__'
 const VIDEO_BLOCK_TOOLTIP = 'votre administrateur à bloqué la génération de vidéo'
 const VALID_SECTIONS = new Set<GraphLabsSectionId>([
   'dashboard',
@@ -442,12 +445,30 @@ function Studio({
       .catch(() => setShared([]))
   }, [])
   useEffect(refreshShared, [refreshShared, sharedParam])
+  // New invitations and revocations show up without reloading the page.
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      if (!document.hidden) refreshShared()
+    }, SHARED_REFRESH_MS)
+    window.addEventListener('focus', refreshShared)
+    return () => {
+      window.clearInterval(timer)
+      window.removeEventListener('focus', refreshShared)
+    }
+  }, [refreshShared])
+  const lastGuest = useRef<SharedWorkflow | null>(null)
+  if (guestEntry) lastGuest.current = guestEntry
 
   // Guest mode: open the shared workflow in its owner's project.
   useEffect(() => {
     if (!guest || shared === null) return
     if (!guestEntry) {
-      setError('Ce workflow n’est plus partagé avec vous.')
+      // Revoked (or the workflow was deleted): leave it, unsaved edits included.
+      const was = lastGuest.current?.id === sharedParam ? lastGuest.current : null
+      dirty.current = false
+      setError(was
+        ? `${was.ownerName} a retiré votre accès à « ${was.name} ».`
+        : 'Ce workflow n’est plus partagé avec vous.')
       setParams(new URLSearchParams({ tab: 'studio' }), { replace: true })
       return
     }
@@ -578,6 +599,8 @@ function Studio({
       setGraph((g) => (g ? applyPatch(g, patch) : g))
     },
     onResync: () => setReloadKey((k) => k + 1),
+    // The owner changed or revoked the invitation: the guest effect follows.
+    onAccess: refreshShared,
   })
   const liveRef = useRef(live)
   liveRef.current = live
@@ -982,20 +1005,41 @@ function Studio({
               <>
                 <select
                   aria-label="Workflow actif"
-                  value={workflowId ?? ''}
+                  value={guest ? `shared:${sharedParam}` : workflowId ?? ''}
                   onChange={async (e) => {
                     // Read it now: React puts the controlled value back once the handler yields.
                     const next = e.target.value
+                    if (next === MY_WORKFLOWS) return void exitGuest()
+                    if (next.startsWith('shared:')) {
+                      const entry = shared?.find((w) => `shared:${w.id}` === next)
+                      if (entry) void openShared(entry)
+                      return
+                    }
                     if (!(await persist())) return
                     updateUrl({ project: projectId, workflow: next })
                   }}
                   className="hidden sm:block max-w-44 rounded-xl border border-stone-200/80 dark:border-white/10 bg-white/80 dark:bg-white/[0.05] px-2.5 py-1.5 text-xs font-medium text-stone-800 dark:text-stone-100 outline-none focus:border-[#C8B5F5]"
                 >
-                  {workflows.map((w) => (
-                    <option key={w.id} value={w.id}>
-                      {w.id === workflowId ? name || w.name : w.name}
-                    </option>
-                  ))}
+                  {guest ? (
+                    <option value={MY_WORKFLOWS}>← Mes workflows</option>
+                  ) : (
+                    <WorkflowOptions grouped={!supervising && Boolean(shared?.length)}>
+                      {workflows.map((w) => (
+                        <option key={w.id} value={w.id}>
+                          {w.id === workflowId ? name || w.name : w.name}
+                        </option>
+                      ))}
+                    </WorkflowOptions>
+                  )}
+                  {!supervising && Boolean(shared?.length) && (
+                    <optgroup label="Partagés avec moi">
+                      {shared?.map((w) => (
+                        <option key={w.id} value={`shared:${w.id}`}>
+                          {w.name} · {w.ownerName}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
                 </select>
                 {!visiting && (<>
                 <button
@@ -1341,6 +1385,11 @@ function PresenceChips({ peers }: { peers: LivePeer[] }) {
       ))}
     </span>
   )
+}
+
+/** Own workflows, under a heading when shared ones follow in the same select. */
+function WorkflowOptions({ grouped, children }: { grouped: boolean; children: React.ReactNode }) {
+  return grouped ? <optgroup label="Mes workflows">{children}</optgroup> : <>{children}</>
 }
 
 function GuestBanner({

@@ -34,6 +34,10 @@ pub enum Event {
     Presence,
     /// A JSON message to relay to everyone but its sender.
     Relay { from: Uuid, payload: Arc<str> },
+    /// An invited classmate's access changed (`None`: every invited peer,
+    /// e.g. the workflow was deleted): their connections close so they
+    /// reload it and reconnect with their current rights, if any.
+    Access(Option<Uuid>),
 }
 
 struct Room {
@@ -97,6 +101,15 @@ impl LiveHub {
                 from,
                 payload: payload.into(),
             });
+        }
+    }
+
+    /// Closes the live connections of an invited user (or of every invited
+    /// user) whose access to the workflow changed.
+    pub fn access_changed(&self, room: Uuid, user: Option<Uuid>) {
+        let rooms = self.rooms.lock().unwrap();
+        if let Some(entry) = rooms.get(&room) {
+            let _ = entry.tx.send(Event::Access(user));
         }
     }
 
@@ -174,5 +187,20 @@ mod tests {
         assert!(matches!(rx.try_recv(), Ok(Event::Presence)));
         hub.relay(room, a.conn_id, "{}".into());
         assert!(matches!(rx.try_recv(), Ok(Event::Relay { from, .. }) if from == a.conn_id));
+    }
+
+    #[test]
+    fn access_changes_reach_the_room() {
+        let hub = LiveHub::default();
+        let room = Uuid::new_v4();
+        let guest = peer("viewer", false);
+        let mut rx = hub.join(room, guest.clone());
+        assert!(matches!(rx.try_recv(), Ok(Event::Presence)));
+        hub.access_changed(room, Some(guest.user_id));
+        assert!(matches!(rx.try_recv(), Ok(Event::Access(Some(u))) if u == guest.user_id));
+        hub.access_changed(room, None);
+        assert!(matches!(rx.try_recv(), Ok(Event::Access(None))));
+        // No room, nothing to notify.
+        hub.access_changed(Uuid::new_v4(), None);
     }
 }

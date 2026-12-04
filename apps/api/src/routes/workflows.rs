@@ -84,6 +84,8 @@ pub async fn delete(
     Path((project_id, workflow_id)): Path<(Uuid, Uuid)>,
 ) -> AppResult<StatusCode> {
     workflows::delete(&state.db, auth.id, project_id, workflow_id).await?;
+    // Invited classmates lose it with the workflow.
+    state.live.access_changed(workflow_id, None);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -121,6 +123,8 @@ pub async fn set_collaborator(
         &body.role,
     )
     .await?;
+    // A live guest reconnects with the new role.
+    state.live.access_changed(workflow_id, Some(user_id));
     Ok(Json(
         collaborators::list(&state.db, auth.id, project_id, workflow_id).await?,
     ))
@@ -134,6 +138,8 @@ pub async fn remove_collaborator(
     Path((project_id, workflow_id, user_id)): Path<(Uuid, Uuid, Uuid)>,
 ) -> AppResult<StatusCode> {
     collaborators::remove(&state.db, auth.id, project_id, workflow_id, user_id).await?;
+    // Revoked: the guest's live view closes at once.
+    state.live.access_changed(workflow_id, Some(user_id));
     Ok(StatusCode::NO_CONTENT)
 }
 
