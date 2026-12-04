@@ -33,6 +33,7 @@ type Incoming =
   | { t: 'cursor'; connId: string; x: number | null; y: number | null }
   | { t: 'patch'; connId: string; patch: GraphPatch }
   | { t: 'resync' }
+  | { t: 'access' }
 
 const CURSOR_MS = 40
 const PATCH_MS = 60
@@ -78,13 +79,15 @@ interface Options {
   invisible: boolean
   onPatch: (patch: GraphPatch) => void
   onResync: () => void
+  /** The owner changed or revoked this user's invitation: reload the access. */
+  onAccess?: () => void
 }
 
 /**
  * Joins a workflow's live room: presence of the owner and supervisors,
  * cursors in graph coordinates and node-level patches.
  */
-export function useLiveWorkflow({ workflowId, invisible, onPatch, onResync }: Options) {
+export function useLiveWorkflow({ workflowId, invisible, onPatch, onResync, onAccess }: Options) {
   const [me, setMe] = useState<LivePeer | null>(null)
   const [peers, setPeers] = useState<LivePeer[]>([])
   const [cursors, setCursors] = useState<RemoteCursor[]>([])
@@ -92,8 +95,8 @@ export function useLiveWorkflow({ workflowId, invisible, onPatch, onResync }: Op
   const socket = useRef<WebSocket | null>(null)
   const invisibleRef = useRef(invisible)
   const peersRef = useRef<LivePeer[]>([])
-  const handlers = useRef({ onPatch, onResync })
-  handlers.current = { onPatch, onResync }
+  const handlers = useRef({ onPatch, onResync, onAccess })
+  handlers.current = { onPatch, onResync, onAccess }
 
   useEffect(() => {
     if (!workflowId) return
@@ -130,6 +133,7 @@ export function useLiveWorkflow({ workflowId, invisible, onPatch, onResync }: Op
           })
         } else if (msg.t === 'patch') handlers.current.onPatch(msg.patch)
         else if (msg.t === 'resync') handlers.current.onResync()
+        else if (msg.t === 'access') handlers.current.onAccess?.()
       }
       ws.onclose = () => {
         setConnected(false)
