@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import {
   ArrowDownToLine,
+  ChevronDown,
   Loader2,
   MessageSquare,
   Send,
@@ -15,12 +16,30 @@ import {
   type ChatMessage,
 } from '../../../api/studio'
 
-const QUICK_PROMPTS = [
-  { label: 'Améliorer mon prompt', text: 'Améliore et structure mon prompt actuel pour un rendu studio 4K.' },
-  { label: 'Style cinématique', text: 'Transforme cette idée en plan cinématique 35mm avec lumière volumétrique.' },
-  { label: 'Packshot produit', text: 'Adapte ce concept en photographie produit studio minimaliste.' },
-  { label: 'Idée créative', text: 'Propose-moi une idée visuelle originale pour démarrer un workflow.' },
+const PROMPT_TEMPLATES = [
+  {
+    label: 'Construire un prompt image',
+    text: 'Aide-moi à construire un prompt image.\nSujet et action : [ce que je veux montrer]\nComposition : [cadrage et point de vue]\nAmbiance : [lumière, palette et matières]\nContrainte de mon exercice : [élément à respecter]\nExplique l’effet d’un choix de formulation.',
+  },
+  {
+    label: 'Construire un prompt vidéo',
+    text: 'Aide-moi à construire un prompt vidéo.\nDébut du plan : [sujet et décor]\nÉvolution : [action du sujet]\nCaméra : [cadrage et mouvement]\nFin du plan : [dernier état visible]\nExplique comment clarifier le mouvement.',
+  },
+  {
+    label: 'Analyser mon brouillon',
+    text: 'Aide-moi à améliorer ce prompt : [mon brouillon ou « utilise le prompt du canevas »].\nIntention : [effet visuel recherché]\nÀ préserver : [élément qui doit rester]\nRepère une ambiguïté et explique comment la lever.',
+  },
+  {
+    label: 'Corriger un écart de rendu',
+    text: 'Aide-moi à ajuster mon prompt.\nPrompt testé : [mon prompt ou « utilise le prompt du canevas »]\nRendu attendu : [ce que je voulais obtenir]\nRendu observé : [ce que je vois]\nPropose une seule modification à tester et explique son effet attendu.',
+  },
+  {
+    label: 'Comparer deux variantes',
+    text: 'Aide-moi à préparer un test comparatif.\nPrompt de départ : [mon prompt ou « utilise le prompt du canevas »]\nParamètre à faire varier : [cadrage, lumière, palette ou mouvement]\nMes deux options : [A] et [B]\nCritère d’observation : [ce que je veux comparer dans les rendus].',
+  },
 ]
+
+const MAX_MESSAGE_LENGTH = 2000
 
 interface AiChatSidebarProps {
   open: boolean
@@ -45,6 +64,8 @@ export function AiChatSidebar({
   const [sending, setSending] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const endRef = useRef<HTMLDivElement>(null)
+  const inputRef = useRef<HTMLTextAreaElement>(null)
+  const templatesRef = useRef<HTMLDetailsElement>(null)
 
   useEffect(() => {
     if (!open || demoMode) return
@@ -65,7 +86,7 @@ export function AiChatSidebar({
 
   async function sendText(raw: string) {
     const text = raw.trim()
-    if (!text || sending) return
+    if (!text || loading || sending) return
     setSending(true)
     setError(null)
     setInput('')
@@ -80,15 +101,13 @@ export function AiChatSidebar({
         suggestedPrompt: null,
         createdAt: now,
       }
-      const base = activePromptContext.trim() || text
-      const suggested = `${base.replace(/[.!?]+$/, '')}, lumière studio sculptée, cadrage 85mm, textures fines et ombres douces, rendu éditorial 4K.`
       const aiMsg: ChatMessage = {
         id: `a-${Date.now() + 1}`,
         projectId,
         role: 'assistant',
         content:
-          'Démonstration : exemple de réponse préparé à l’avance, pas une vraie réponse de l’assistant. Connectez-vous pour discuter avec l’assistant de prompt.',
-        suggestedPrompt: suggested,
+          'Exemple de retour pour un packshot : une lumière latérale douce souligne le relief du flacon. Comparez deux angles de lumière en gardant le même cadrage. Connectez-vous pour obtenir un retour sur votre prompt.',
+        suggestedPrompt: 'Flacon sculptural au centre sur fond crème, cadrage serré, lumière latérale douce et ombre diffuse.',
         createdAt: now,
       }
       setMessages((m) => [...m, userMsg, aiMsg])
@@ -115,6 +134,25 @@ export function AiChatSidebar({
   function handleSubmit(e: FormEvent) {
     e.preventDefault()
     void sendText(input)
+  }
+
+  function insertTemplate(template: string) {
+    const prefix = input.trim() ? `${input.trimEnd()}\n\n` : ''
+    const draft = prefix + template
+    if (draft.length > MAX_MESSAGE_LENGTH) {
+      setError('Raccourcissez votre brouillon pour y ajouter ce modèle.')
+      return
+    }
+    setInput(draft)
+    setError(null)
+    if (templatesRef.current) templatesRef.current.open = false
+    requestAnimationFrame(() => {
+      const field = inputRef.current
+      if (!field) return
+      const start = prefix.length + template.indexOf('[')
+      field.focus()
+      field.setSelectionRange(start, draft.indexOf(']', start) + 1)
+    })
   }
 
   async function handleClear() {
@@ -181,23 +219,11 @@ export function AiChatSidebar({
           <div className="flex flex-col gap-3 py-3">
             <div className="rounded-2xl p-3.5 bg-white/85 dark:bg-white/[0.04] border border-stone-200/75 dark:border-white/10">
               <div className="flex items-center gap-1.5 text-xs font-semibold text-stone-900 dark:text-stone-100 mb-1">
-                <Sparkles size={13} className="text-[#7456F1] dark:text-[#C8B5F5]" /> Assistant de création
+                <Sparkles size={13} className="text-[#7456F1] dark:text-[#C8B5F5]" /> Atelier de prompts
               </div>
               <p className="text-[11px] text-stone-500 dark:text-stone-400 leading-relaxed">
-                Demandez-moi d&apos;affiner un prompt, de proposer un éclairage ou une ambiance : vous pourrez l&apos;injecter en 1 clic dans le nœud TEXT du canevas.
+                Pour vos exercices d’image et de vidéo dans GraphLabs, décrivez le rendu visé ou partagez un prompt à retravailler.
               </p>
-            </div>
-            <div className="flex flex-wrap gap-1.5">
-              {QUICK_PROMPTS.map((q) => (
-                <button
-                  key={q.label}
-                  type="button"
-                  onClick={() => void sendText(q.text)}
-                  className="px-2.5 py-1.5 rounded-xl text-[11px] font-medium bg-white/85 dark:bg-white/[0.05] border border-stone-200/80 dark:border-white/10 text-stone-700 dark:text-stone-200 hover:border-[#C8B5F5] transition-colors text-left"
-                >
-                  {q.label}
-                </button>
-              ))}
             </div>
           </div>
         ) : (
@@ -245,7 +271,7 @@ export function AiChatSidebar({
           </div>
         )}
         {error && (
-          <div className="rounded-xl p-2.5 text-[11px] bg-red-50 dark:bg-red-500/10 text-red-700 dark:text-red-300 border border-red-200 dark:border-red-500/20">
+          <div role="alert" className="rounded-xl p-2.5 text-[11px] bg-red-50 dark:bg-red-500/10 text-red-700 dark:text-red-300 border border-red-200 dark:border-red-500/20">
             {error}
           </div>
         )}
@@ -255,23 +281,49 @@ export function AiChatSidebar({
       {/* Input */}
       <form
         onSubmit={handleSubmit}
-        className="p-3 border-t border-stone-200/70 dark:border-white/[0.08] flex items-center gap-2 shrink-0"
+        className="p-3 border-t border-stone-200/70 dark:border-white/[0.08] flex flex-col gap-2 shrink-0"
       >
-        <input
-          value={input}
-          onChange={(e) => setInput(e.target.value)}
-          placeholder="Demander une idée ou affiner un prompt…"
-          maxLength={2000}
-          className="flex-1 min-w-0 rounded-xl border border-stone-200/80 dark:border-white/10 bg-white/90 dark:bg-white/[0.05] px-3 py-2 text-xs text-stone-900 dark:text-stone-100 outline-none focus:border-[#C8B5F5]"
-        />
-        <button
-          type="submit"
-          disabled={sending || !input.trim()}
-          aria-label="Envoyer"
-          className="w-8 h-8 rounded-xl bg-stone-900 dark:bg-white text-white dark:text-stone-900 flex items-center justify-center disabled:opacity-40 shrink-0"
-        >
-          <Send size={13} />
-        </button>
+        <details ref={templatesRef} className="group rounded-xl border border-stone-200/80 dark:border-white/10">
+          <summary className="flex cursor-pointer list-none items-center justify-between gap-2 rounded-xl px-3 py-2 text-xs font-semibold text-stone-700 dark:text-stone-200 [&::-webkit-details-marker]:hidden">
+            Modèles de prompts
+            <ChevronDown size={14} className="group-open:rotate-180" />
+          </summary>
+          <div className="flex max-h-[35vh] flex-col gap-1 overflow-y-auto px-2 pb-2">
+            <p className="px-1 text-[11px] text-stone-600 dark:text-stone-400">Insérez un modèle et complétez les champs entre crochets.</p>
+            {PROMPT_TEMPLATES.map(({ label, text }) => (
+              <button
+                key={label}
+                type="button"
+                disabled={sending}
+                onClick={() => insertTemplate(text)}
+                className="rounded-lg px-2 py-1.5 text-left text-xs text-stone-800 hover:bg-[#C8B5F5]/25 dark:text-stone-100 disabled:opacity-40"
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </details>
+        <div className="flex items-end gap-2">
+          <textarea
+            ref={inputRef}
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            aria-label="Votre exercice de prompt"
+            placeholder="Décrivez le rendu que vous voulez obtenir…"
+            maxLength={MAX_MESSAGE_LENGTH}
+            rows={3}
+            disabled={sending}
+            className="flex-1 min-w-0 resize-none rounded-xl border border-stone-200/80 dark:border-white/10 bg-white/90 dark:bg-white/[0.05] px-3 py-2 text-xs text-stone-900 dark:text-stone-100 outline-none focus:border-[#C8B5F5]"
+          />
+          <button
+            type="submit"
+            disabled={loading || sending || !input.trim()}
+            aria-label="Envoyer"
+            className="w-8 h-8 rounded-xl bg-stone-900 dark:bg-white text-white dark:text-stone-900 flex items-center justify-center disabled:opacity-40 shrink-0"
+          >
+            <Send size={13} />
+          </button>
+        </div>
       </form>
     </aside>
   )
