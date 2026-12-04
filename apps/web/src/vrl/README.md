@@ -38,7 +38,7 @@ Les intensités s’appliquent aux canaux sRGB décodés. Les EV utilisent le fa
 | create | Oui | Bloqué | Via « Générer depuis ces annotations » | Prompt et région |
 | preserve | Oui | Masque strict | — | Pixels protégés inchangés |
 
-La catégorie **Créatif** propose **Générer ici** : tracez une zone et décrivez ce qu’il faut y créer (par exemple « une montre dorée au poignet »). Le rendu local ne l’exécute pas ; **Générer depuis ces annotations** l’envoie au modèle d’image avec l’emplacement de la zone. Le nœud créé reprend le modèle et les réglages qui ont produit l’image (sa variante avec images de référence pour un modèle texte seul), sinon le modèle d’image par défaut.
+La catégorie **Créatif** propose **Générer ici** : tracez une zone et décrivez ce qu’il faut y créer (par exemple « une montre dorée au poignet »). Elle peut aussi prendre une image de votre galerie comme référence de l’objet à créer : cette image est ajoutée aux images de référence du nœud de génération, et le prompt indique son numéro. Le rendu local ne l’exécute pas ; **Générer depuis ces annotations** l’envoie au modèle d’image avec l’emplacement de la zone. Le nœud créé reprend le modèle et les réglages qui ont produit l’image (sa variante avec images de référence pour un modèle texte seul), sinon le modèle d’image par défaut.
 
 La protection s’applique avant la géométrie. Un recadrage avec protection exige une confirmation. Une seule transformation géométrique est autorisée par rendu. Le moteur limite la source à 16 mégapixels, à 8192 pixels par côté et à 64 instructions. Il limite aussi le coût de calcul des combinaisons lourdes. L’annulation intervient entre les opérations et avant la publication de l’aperçu.
 

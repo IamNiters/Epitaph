@@ -206,6 +206,8 @@ export function OutputMedia({ node, items, media, account, onResize, onDismiss, 
                 await onVrlGenerate(dialog.id, doc, marked)
                 setDialog(undefined)
               } : undefined} name={label(dialog.id)} sourceUrl={mediaUrl(dialog.id)}
+              gallery={(media ?? []).filter((m) => m.kind === 'image' && m.id !== dialog.id)
+                .map((m) => ({ id: m.id, name: m.originalFilename, url: mediaUrl(m.id) }))}
               storageKey={documentKey(account, dialog.id)} onDocumentChange={() => refresh((n) => n + 1)}
               onSave={async (file, manifest) => {
                 setSaving(true)

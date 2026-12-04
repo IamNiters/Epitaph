@@ -7,7 +7,9 @@ export type Region =
 
 type NumberField = { type: 'number'; min: number; max: number; initial: number; label: string; step: number }
 type TextField = { type: 'text'; label: string; maxLength: number; placeholder: string }
-type Field = NumberField | TextField | { type: 'point' | 'color' | 'fill' }
+/** An optional image from the user's gallery: its media ID, or '' for none. */
+type MediaField = { type: 'media'; label: string }
+type Field = NumberField | TextField | MediaField | { type: 'point' | 'color' | 'fill' }
 const number = (label: string, min: number, max: number, initial: number, step = 1): NumberField =>
   ({ type: 'number', label, min, max, initial, step })
 const amount = { amount: number('Intensité', 0, 100, 20) }
@@ -34,6 +36,7 @@ export const operations = {
   recolor: { fr: 'Recolorer', en: 'Recolor', group: 'Couleur', region: 'any', fields: { color: { type: 'color' }, amount: number('Intensité', 0, 100, 100) } },
   create: { fr: 'Générer ici', en: 'Generate', group: 'Créatif', region: 'any', fields: {
     prompt: { type: 'text', label: 'Ce qu’il faut créer', maxLength: MAX_PROMPT, placeholder: 'Ex. : une montre dorée au poignet' },
+    reference: { type: 'media', label: 'Image de référence (galerie)' },
   } },
   preserve: { fr: 'Préserver', en: 'Preserve', group: 'Protection', region: 'any', fields: {} },
 } as const satisfies Record<string, { fr: string; en: string; group: string; region: string; fields: Record<string, Field> }>
@@ -110,7 +113,7 @@ export function anchorOffset(a: Extract<Annotation, { op: 'clone' | 'move' }>) {
 export function createAnnotation(op: Operation, region: Region, order: number): Annotation {
   const params = Object.fromEntries(Object.entries(fieldsFor(op)).map(([key, field]) => [
     key, field.type === 'number' ? field.initial : field.type === 'color' ? '#4477AA'
-      : field.type === 'fill' ? 'content_aware' : field.type === 'text' ? '' : center(region),
+      : field.type === 'fill' ? 'content_aware' : field.type === 'text' || field.type === 'media' ? '' : center(region),
   ]))
   return { id: crypto.randomUUID(), op, region, params, order, enabled: true, feather: 0 } as Annotation
 }
@@ -161,6 +164,7 @@ export function validateDocument(input: unknown): string[] {
         case 'color': return typeof value !== 'string' || !/^#[0-9a-f]{6}$/i.test(value)
         case 'fill': return value !== 'content_aware'
         case 'text': return typeof value !== 'string' || value.length > field.maxLength
+        case 'media': return typeof value !== 'string' || value.length > 128
       }
     })) {
       errors.push(prefix + 'paramètres invalides.')

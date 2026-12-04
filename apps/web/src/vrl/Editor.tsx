@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type PointerEvent } from 'react'
-import { Download, GitBranchPlus, Loader2, Redo2, Sparkles, Undo2, Upload } from 'lucide-react'
+import { Download, GitBranchPlus, ImagePlus, Loader2, Redo2, Sparkles, Undo2, Upload, X } from 'lucide-react'
 import { acceptsRegion, createAnnotation, fieldsFor, MAX_ANNOTATIONS, operations, parseDocument, serializeDocument, validateDocument,
   type Annotation, type Operation, type Point, type Region, type VRLDocument } from './core'
 import { compileDocument, unsupportedReason } from './compiler'
@@ -22,6 +22,8 @@ const button = 'btn-secondary rounded-lg px-2.5 py-1.5 text-xs disabled:opacity-
 const field = 'rounded-md border border-stone-300 bg-transparent p-1.5 text-sm dark:border-white/20'
 
 type Preview = { url: string; png: Blob; manifest: Awaited<ReturnType<typeof renderLocal>>['manifest'] }
+/** An image of the user's gallery, offered as reference for « Générer ici » zones. */
+export type GalleryImage = { id: string; name: string; url: string }
 type Props = {
   sourceUrl: string
   assetId: string
@@ -33,9 +35,11 @@ type Props = {
   fullscreen?: boolean
   /** Turns the instructions into a new generation (marked reference image + prompt). */
   onCreateGeneration?: (doc: VRLDocument, marked: File) => Promise<void>
+  /** Images that « Générer ici » zones can take as reference (generation only). */
+  gallery?: GalleryImage[]
 }
 
-export function Editor({ sourceUrl, assetId, name, storageKey, onSave, onDocumentChange, fullscreen = false, onCreateGeneration }: Props) {
+export function Editor({ sourceUrl, assetId, name, storageKey, onSave, onDocumentChange, fullscreen = false, onCreateGeneration, gallery = [] }: Props) {
   const img = useRef<HTMLImageElement>(null)
   const file = useRef<HTMLInputElement>(null)
   const controller = useRef<AbortController | null>(null)
@@ -45,6 +49,7 @@ export function Editor({ sourceUrl, assetId, name, storageKey, onSave, onDocumen
   const [past, setPast] = useState<Annotation[][]>([])
   const [future, setFuture] = useState<Annotation[][]>([])
   const [selected, setSelected] = useState<string>()
+  const [picking, setPicking] = useState<string>()
   const [tool, setTool] = useState<Operation>()
   const [kind, setKind] = useState<(typeof kinds)[number][0]>('rect')
   const [region, setRegion] = useState<Region>()
@@ -386,7 +391,7 @@ export function Editor({ sourceUrl, assetId, name, storageKey, onSave, onDocumen
           </ol>
           {active && doc && <div className="space-y-2 rounded-xl border border-stone-200 p-2 dark:border-white/10">
             <h4 className="text-xs font-semibold">{operations[active.op].fr}</h4>
-            {unsupportedReason[active.op] && <p className="text-xs text-amber-700 dark:text-amber-300">{unsupportedReason[active.op]}</p>}
+            {unsupportedReason[active.op] && active.op !== 'create' && <p className="text-xs text-amber-700 dark:text-amber-300">{unsupportedReason[active.op]}</p>}
             {Object.entries(fieldsFor(active.op)).map(([key, spec]) => {
               const value = (active.params as Record<string, unknown>)[key]
               if (spec.type === 'number') return <label key={key} className="flex items-center justify-between gap-2 text-xs">{spec.label}
@@ -395,6 +400,34 @@ export function Editor({ sourceUrl, assetId, name, storageKey, onSave, onDocumen
               if (spec.type === 'text') return <label key={key} className="block text-xs font-medium">{spec.label}
                 <textarea rows={3} maxLength={spec.maxLength} placeholder={spec.placeholder} className={field + ' mt-1 w-full'}
                   value={value as string} onChange={(e) => param(key, e.target.value)} /></label>
+              if (spec.type === 'media') {
+                const chosen = value ? gallery.find((g) => g.id === value) : undefined
+                return <div key={key} className="space-y-1 text-xs">
+                  <p className="font-medium">{spec.label}</p>
+                  {value ? <div className="flex items-center gap-2">
+                    {chosen ? <img src={chosen.url} alt={chosen.name} className="h-12 w-12 rounded-md object-cover" />
+                      : <span className="flex h-12 w-12 items-center justify-center rounded-md bg-stone-100 text-[10px] text-stone-500 dark:bg-white/10">Image</span>}
+                    <span className="min-w-0 flex-1 truncate">{chosen?.name ?? 'Image choisie'}</span>
+                    <button type="button" className={button} onClick={() => setPicking(key)} disabled={!gallery.length || !onCreateGeneration}>Changer</button>
+                    <button type="button" className="rounded-md p-1 text-stone-500 hover:bg-stone-100 dark:hover:bg-white/10" aria-label="Retirer l’image de référence"
+                      onClick={() => param(key, '')}><X size={14} /></button>
+                  </div> : <button type="button" className={button + ' inline-flex items-center gap-1.5'} disabled={!gallery.length || !onCreateGeneration}
+                    onClick={() => setPicking(key)}><ImagePlus size={14} /> Choisir dans ma galerie</button>}
+                  <p className="text-[11px] text-stone-500">{gallery.length && onCreateGeneration
+                    ? 'Optionnel : l’objet à reproduire dans la zone (ex. la photo d’une montre).'
+                    : 'Aucune image disponible dans votre galerie.'}</p>
+                  {picking === key && <div role="dialog" aria-label="Choisir une image de la galerie" className="rounded-lg border border-stone-200 p-2 dark:border-white/10">
+                    <div className="mb-1.5 flex items-center justify-between"><span className="font-medium">Ma galerie</span>
+                      <button type="button" className="rounded-md p-1 hover:bg-stone-100 dark:hover:bg-white/10" aria-label="Fermer" onClick={() => setPicking(undefined)}><X size={14} /></button></div>
+                    <div className="grid max-h-56 grid-cols-3 gap-1.5 overflow-y-auto">
+                      {gallery.map((g) => <button key={g.id} type="button" title={g.name}
+                        className={'overflow-hidden rounded-md border-2 ' + (g.id === value ? 'border-violet-500' : 'border-transparent hover:border-violet-300')}
+                        onClick={() => { param(key, g.id); setPicking(undefined) }}>
+                        <img src={g.url} alt={g.name} loading="lazy" className="aspect-square w-full object-cover" /></button>)}
+                    </div>
+                  </div>}
+                </div>
+              }
               if (spec.type === 'color') return <label key={key} className="flex items-center justify-between text-xs">Couleur
                 <input type="color" value={value as string} onChange={(e) => param(key, e.target.value)} /></label>
               if (spec.type === 'point') {
