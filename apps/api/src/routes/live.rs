@@ -16,6 +16,7 @@ use crate::{
     error::{AppError, AppResult},
     extract::Path,
     modules::{
+        collaborators,
         live::{color_for, Event, Peer},
         supervision, users, workflows,
     },
@@ -32,8 +33,9 @@ pub struct LiveQuery {
 }
 
 /// `GET /api/v1/live/workflows/{id}` — WebSocket joining a workflow's live
-/// room. Open to the workflow's owner and their supervisors; supervisors may
-/// join invisibly (`?invisible=true`), which hides them and makes them read-only.
+/// room. Open to the workflow's owner, their supervisors and invited
+/// classmates (`viewer`: read-only, `editor`). Supervisors may join invisibly
+/// (`?invisible=true`), which hides them and makes them read-only.
 pub async fn workflow(
     State(state): State<AppState>,
     auth: AuthUser,
@@ -52,7 +54,14 @@ pub async fn workflow(
     } else if supervision::supervises(&state.db, auth.id, owner).await? {
         "supervisor"
     } else {
-        return Err(AppError::NotFound);
+        match collaborators::role_of(&state.db, auth.id, workflow_id)
+            .await?
+            .as_deref()
+        {
+            Some("editor") => "editor",
+            Some(_) => "viewer",
+            None => return Err(AppError::NotFound),
+        }
     };
     let user = users::find(&state.db, auth.id).await?;
     let peer = Peer {
@@ -92,8 +101,12 @@ async fn run(state: AppState, socket: WebSocket, room: Uuid, mut me: Peer) {
                         me.invisible = msg["invisible"].as_bool().unwrap_or(false);
                         hub.set_invisible(room, me.conn_id, me.invisible);
                     }
-                    // Invisible supervisors only watch.
-                    Some("cursor" | "patch" | "select") if !me.invisible => {
+                    // Invisible supervisors only watch; invited viewers do not edit.
+                    Some("cursor" | "select") if !me.invisible => {
+                        msg["connId"] = json!(me.conn_id);
+                        hub.relay(room, me.conn_id, msg.to_string());
+                    }
+                    Some("patch") if !me.invisible && me.role != "viewer" => {
                         msg["connId"] = json!(me.conn_id);
                         hub.relay(room, me.conn_id, msg.to_string());
                     }

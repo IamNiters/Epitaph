@@ -248,6 +248,46 @@ export const saveWorkflow = <G>(
 export const deleteWorkflow = (projectId: string, workflowId: string) =>
   apiRequest<void>(`/projects/${projectId}/workflows/${workflowId}`, { method: 'DELETE' })
 
+// --- Workflow invitations ------------------------------------------------------
+
+export type CollaboratorRole = 'viewer' | 'editor'
+
+/** A classmate of the owner and their access to a workflow (null: not invited). */
+export interface Collaborator {
+  userId: string
+  displayName: string
+  role: CollaboratorRole | null
+}
+
+/** A workflow a classmate shared with the current user. */
+export interface SharedWorkflow {
+  id: string
+  projectId: string
+  name: string
+  ownerId: string
+  ownerName: string
+  role: CollaboratorRole
+  updatedAt: string
+}
+
+const collaboratorsPath = (projectId: string, workflowId: string) =>
+  `/projects/${projectId}/workflows/${workflowId}/collaborators`
+
+export const listCollaborators = (projectId: string, workflowId: string) =>
+  apiRequest<Collaborator[]>(collaboratorsPath(projectId, workflowId))
+
+export const setCollaborator = (projectId: string, workflowId: string, userId: string, role: CollaboratorRole) =>
+  apiRequest<Collaborator[]>(`${collaboratorsPath(projectId, workflowId)}/${userId}`, {
+    method: 'PUT',
+    body: JSON.stringify({ role }),
+  })
+
+/** The owner removes a collaborator, or a collaborator leaves (own id). */
+export const removeCollaborator = (projectId: string, workflowId: string, userId: string) =>
+  apiRequest<void>(`${collaboratorsPath(projectId, workflowId)}/${userId}`, { method: 'DELETE' })
+
+export const listSharedWorkflows = () => apiRequest<SharedWorkflow[]>('/workflows/shared')
+
 // --- AI Studio Chat ------------------------------------------------------------
 
 export interface ChatMessage {

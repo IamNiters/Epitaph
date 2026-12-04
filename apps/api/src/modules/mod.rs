@@ -4,6 +4,7 @@ pub mod battles;
 pub mod billing;
 pub mod catalog;
 pub mod chat;
+pub mod collaborators;
 pub mod courses;
 pub mod documents;
 pub mod education;

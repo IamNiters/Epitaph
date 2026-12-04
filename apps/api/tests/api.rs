@@ -2197,3 +2197,174 @@ async fn teachers_supervise_their_students_workspaces(db: PgPool) {
         StatusCode::NOT_FOUND
     );
 }
+
+#[sqlx::test]
+async fn classmates_collaborate_on_invited_workflows(db: PgPool) {
+    let app = spawn_app(db, None, |_| {}).await;
+    let teacher = app.signup("c-teacher@example.com").await;
+    let ana = app.signup("c-ana@example.com").await;
+    let ben = app.signup("c-ben@example.com").await;
+    let stranger = app.signup("c-stranger@example.com").await;
+    class_with(&app, &teacher, &[&ana, &ben]).await;
+    let user_id = |cookie: String| {
+        let app = &app;
+        async move {
+            app.get("/api/v1/auth/me", &cookie).await.json()["id"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        }
+    };
+    let ana_id = user_id(ana.clone()).await;
+    let ben_id = user_id(ben.clone()).await;
+    let stranger_id = user_id(stranger.clone()).await;
+
+    // Ana's media stay private; the workflow uses one of them.
+    let project = app.project(&ana, "Affiches").await;
+    let used = id(&app.upload(&ana, &project, "image/png", PNG).await.json());
+    let unused = id(&app.upload(&ana, &project, "image/png", PNG).await.json());
+    let graph = json!({
+        "nodes": [{"id": "i", "type": "image", "data": {"mediaId": used}}],
+        "edges": [],
+        "viewport": {"x": 0, "y": 0, "zoom": 1}
+    });
+    let base = format!("/api/v1/projects/{project}/workflows");
+    let wf = id(&app
+        .post(&base, &ana, json!({"name": "Duo", "graph": graph}))
+        .await
+        .json());
+    let wf_url = format!("{base}/{wf}");
+    let people = format!("{wf_url}/collaborators");
+    let person = |user: &str| format!("{people}/{user}");
+    let used_url = format!("/api/v1/media/{used}/content");
+    let unused_url = format!("/api/v1/media/{unused}/content");
+
+    // Not invited: nothing visible.
+    assert_eq!(app.get(&wf_url, &ben).await.status, StatusCode::NOT_FOUND);
+    assert_eq!(app.get(&used_url, &ben).await.status, StatusCode::NOT_FOUND);
+
+    // Ana's classmates (and teacher) can be invited; strangers are unknown.
+    let list = app.get(&people, &ana).await;
+    assert_eq!(list.status, StatusCode::OK);
+    let ids: Vec<_> = list
+        .json()
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["userId"].clone())
+        .collect();
+    assert!(ids.contains(&json!(ben_id)));
+    assert!(!ids.contains(&json!(stranger_id)) && !ids.contains(&json!(ana_id)));
+    assert_eq!(app.get(&people, &ben).await.status, StatusCode::NOT_FOUND);
+
+    let put = |cookie: &str, user: &str, role: &str| {
+        let (app, url) = (&app, person(user));
+        let (cookie, role) = (cookie.to_owned(), role.to_owned());
+        async move {
+            app.call(
+                Method::PUT,
+                &url,
+                Some(&cookie),
+                Some(json!({"role": role})),
+            )
+            .await
+            .status
+        }
+    };
+    assert_eq!(
+        put(&ana, &stranger_id, "viewer").await,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        put(&ana, &ana_id, "viewer").await,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    assert_eq!(
+        put(&ana, &ben_id, "owner").await,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    assert_eq!(put(&ben, &ben_id, "editor").await, StatusCode::NOT_FOUND);
+
+    // Viewer: reads the workflow and the media it uses, cannot save.
+    assert_eq!(put(&ana, &ben_id, "viewer").await, StatusCode::OK);
+    let shared = app.get("/api/v1/workflows/shared", &ben).await.json();
+    assert_eq!(shared.as_array().unwrap().len(), 1);
+    assert_eq!(shared[0]["id"], wf.as_str());
+    assert_eq!(shared[0]["role"], "viewer");
+    assert_eq!(shared[0]["ownerName"], "c-ana@example.com");
+    assert_eq!(app.get(&wf_url, &ben).await.status, StatusCode::OK);
+    assert_eq!(app.get(&used_url, &ben).await.status, StatusCode::OK);
+    assert_eq!(
+        app.get(&unused_url, &ben).await.status,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(app.get(&base, &ben).await.status, StatusCode::NOT_FOUND);
+    let save = |cookie: &str| {
+        let (app, url, cookie) = (&app, wf_url.clone(), cookie.to_owned());
+        let graph = graph.clone();
+        async move {
+            app.call(
+                Method::PATCH,
+                &url,
+                Some(&cookie),
+                Some(json!({"graph": graph})),
+            )
+            .await
+            .status
+        }
+    };
+    assert_eq!(save(&ben).await, StatusCode::NOT_FOUND);
+
+    // Editor: saves the graph; only the owner manages access and deletes.
+    assert_eq!(put(&ana, &ben_id, "editor").await, StatusCode::OK);
+    assert_eq!(save(&ben).await, StatusCode::OK);
+    assert_eq!(
+        app.call(Method::DELETE, &wf_url, Some(&ben), None)
+            .await
+            .status,
+        StatusCode::NOT_FOUND
+    );
+    let listed = app.get(&people, &ana).await.json();
+    let ben_row = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["userId"] == ben_id.as_str())
+        .unwrap()
+        .clone();
+    assert_eq!(ben_row["role"], "editor");
+
+    // A collaborator can leave; the owner can remove them.
+    assert_eq!(
+        app.call(Method::DELETE, &person(&ben_id), Some(&ben), None)
+            .await
+            .status,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(app.get(&wf_url, &ben).await.status, StatusCode::NOT_FOUND);
+    assert_eq!(put(&ana, &ben_id, "viewer").await, StatusCode::OK);
+    assert_eq!(
+        app.call(Method::DELETE, &person(&ben_id), Some(&ana), None)
+            .await
+            .status,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        app.get("/api/v1/workflows/shared", &ben).await.json(),
+        json!([])
+    );
+
+    // Deleting the workflow ends the sharing.
+    assert_eq!(put(&ana, &ben_id, "viewer").await, StatusCode::OK);
+    assert_eq!(
+        app.call(Method::DELETE, &wf_url, Some(&ana), None)
+            .await
+            .status,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        app.get("/api/v1/workflows/shared", &ben).await.json(),
+        json!([])
+    );
+    assert_eq!(app.get(&used_url, &ben).await.status, StatusCode::NOT_FOUND);
+}

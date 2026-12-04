@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 use crate::error::{AppError, AppResult};
 
-use super::{projects, validation};
+use super::{collaborators, projects, validation};
 
 #[derive(Debug, Serialize, FromRow)]
 #[serde(rename_all = "camelCase")]
@@ -68,13 +68,15 @@ pub async fn create(
     .ok_or(AppError::NotFound)
 }
 
-/// Readable by the owner and by supervisors (see `supervision`).
+/// Readable by the owner, supervisors (see `supervision`) and invited
+/// classmates (see `collaborators`).
 pub async fn find(db: &PgPool, user: Uuid, project_id: Uuid, id: Uuid) -> AppResult<Workflow> {
     sqlx::query_as(&format!(
         "SELECT w.id, w.project_id, w.name, w.graph, w.created_at, w.updated_at
          FROM workflows w JOIN projects p ON p.id = w.project_id
-         WHERE w.project_id = $1 AND {} AND w.id = $3",
-        projects::can_read(2)
+         WHERE w.project_id = $1 AND ({} OR {}) AND w.id = $3",
+        projects::can_read(2),
+        collaborators::invited_sql(2, false)
     ))
     .bind(project_id)
     .bind(user)
@@ -84,12 +86,13 @@ pub async fn find(db: &PgPool, user: Uuid, project_id: Uuid, id: Uuid) -> AppRes
     .ok_or(AppError::NotFound)
 }
 
-/// Owner of a workflow the caller can read (owner or supervisor).
+/// Owner of a workflow the caller can read (owner, supervisor or invited).
 pub async fn owner_of(db: &PgPool, user: Uuid, id: Uuid) -> AppResult<Uuid> {
     sqlx::query_scalar(&format!(
         "SELECT p.owner_id FROM workflows w JOIN projects p ON p.id = w.project_id
-         WHERE w.id = $1 AND {}",
-        projects::can_read(2)
+         WHERE w.id = $1 AND ({} OR {})",
+        projects::can_read(2),
+        collaborators::invited_sql(2, false)
     ))
     .bind(id)
     .bind(user)
@@ -98,7 +101,7 @@ pub async fn owner_of(db: &PgPool, user: Uuid, id: Uuid) -> AppResult<Uuid> {
     .ok_or(AppError::NotFound)
 }
 
-/// The owner, or a supervisor helping them live, saves the graph.
+/// The owner, a supervisor helping them live or an invited editor saves the graph.
 pub async fn update(
     db: &PgPool,
     user: Uuid,
@@ -112,9 +115,10 @@ pub async fn update(
          SET name = COALESCE($4, w.name), graph = $5, updated_at = clock_timestamp()
          FROM projects p
          WHERE p.id = w.project_id AND p.id = $1 AND w.id = $3
-           AND (p.owner_id = $2 OR {})
+           AND (p.owner_id = $2 OR {} OR {})
          RETURNING w.id, w.project_id, w.name, w.graph, w.created_at, w.updated_at",
-        super::supervision::supervises_sql(2, "p.owner_id")
+        super::supervision::supervises_sql(2, "p.owner_id"),
+        collaborators::invited_sql(2, true)
     ))
     .bind(project_id)
     .bind(user)
