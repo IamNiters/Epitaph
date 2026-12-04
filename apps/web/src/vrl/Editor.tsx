@@ -184,6 +184,8 @@ export function Editor({ sourceUrl, assetId, name, storageKey, onSave, onDocumen
     commit(next)
   }
 
+  // A « Générer ici » zone needs a description before it can drive a generation.
+  const missingPrompt = !!doc?.annotations.some((a) => a.enabled && a.op === 'create' && !a.params.prompt.trim())
   let validation = ''
   let cropNeedsConfirmation = false
   let warnings: string[] = []
@@ -194,6 +196,8 @@ export function Editor({ sourceUrl, assetId, name, storageKey, onSave, onDocumen
       cropNeedsConfirmation = plan.transform?.op === 'crop' && plan.protection.length > 0
     } catch (e) { validation = message(e) }
   }
+  // « Générer ici » is not an error: it goes through a generation model.
+  const generativeOnly = validation === unsupportedReason.create
 
   async function render() {
     if (!doc || !img.current || controller.current || saving) return
@@ -304,7 +308,7 @@ export function Editor({ sourceUrl, assetId, name, storageKey, onSave, onDocumen
         }}><Download size={13} className="inline" /> Exporter VRL</button>
         <span className="text-xs text-stone-500">Rendu local · aucun crédit</span>
       </div>
-      {(error || storageError || validation) && <p role="alert" className="rounded-lg bg-red-500/10 p-2 text-sm text-red-700 dark:text-red-300">{[error, storageError, validation].filter(Boolean).join(' ')}</p>}
+      {(error || storageError || (validation && !generativeOnly)) && <p role="alert" className="rounded-lg bg-red-500/10 p-2 text-sm text-red-700 dark:text-red-300">{[error, storageError, generativeOnly ? '' : validation].filter(Boolean).join(' ')}</p>}
       {imported && <div className="flex flex-wrap items-center gap-2 text-sm">Associer ces instructions à l’image ouverte ?
         <button type="button" className={button} onClick={() => { commit(imported.annotations); setImported(undefined) }}>Associer</button>
         <button type="button" className={button} onClick={() => setImported(undefined)}>Annuler</button>
@@ -388,6 +392,9 @@ export function Editor({ sourceUrl, assetId, name, storageKey, onSave, onDocumen
               if (spec.type === 'number') return <label key={key} className="flex items-center justify-between gap-2 text-xs">{spec.label}
                 <input className={field + ' w-20'} type="number" min={spec.min} max={spec.max} step={spec.step} value={value as number}
                   onChange={(e) => { if (e.target.value !== '') param(key, +e.target.value) }} /></label>
+              if (spec.type === 'text') return <label key={key} className="block text-xs font-medium">{spec.label}
+                <textarea rows={3} maxLength={spec.maxLength} placeholder={spec.placeholder} className={field + ' mt-1 w-full'}
+                  value={value as string} onChange={(e) => param(key, e.target.value)} /></label>
               if (spec.type === 'color') return <label key={key} className="flex items-center justify-between text-xs">Couleur
                 <input type="color" value={value as string} onChange={(e) => param(key, e.target.value)} /></label>
               if (spec.type === 'point') {
@@ -425,6 +432,8 @@ export function Editor({ sourceUrl, assetId, name, storageKey, onSave, onDocumen
         </div>
       </fieldset>
       {warnings.map((warning) => <p key={warning} className="text-xs text-amber-700 dark:text-amber-300">{warning}</p>)}
+      {missingPrompt && <p className="text-xs text-amber-700 dark:text-amber-300">Décrivez ce qu’il faut créer dans chaque zone « Générer ici ».</p>}
+      {generativeOnly && !missingPrompt && <p className="text-xs text-violet-700 dark:text-violet-300">Les zones « Générer ici » passent par un modèle d’image : utilisez « Générer depuis ces annotations ».</p>}
       {cropNeedsConfirmation && <label className="text-xs"><input type="checkbox" checked={cropConfirmed} onChange={(e) => setCropConfirmed(e.target.checked)} /> Confirmer le recadrage avec zones protégées</label>}
       <div className="flex flex-wrap items-center gap-2">
         <button type="button" className="btn-primary inline-flex items-center gap-2 rounded-lg px-3 py-2 text-sm disabled:opacity-40"
@@ -434,7 +443,7 @@ export function Editor({ sourceUrl, assetId, name, storageKey, onSave, onDocumen
           className="btn-secondary inline-flex items-center gap-2 rounded-lg px-3 py-2 text-sm disabled:opacity-40"
           title="Ajoute au workflow l’image d’origine, l’image annotée et un prompt qui décrit vos instructions, reliés à un nouveau nœud de génération."
           // Generative models handle what the local renderer cannot (e.g. removal): only structure matters.
-          disabled={busy || !doc || validateDocument(doc).length > 0 || !doc.annotations.some((a) => a.enabled)}
+          disabled={busy || !doc || validateDocument(doc).length > 0 || !doc.annotations.some((a) => a.enabled) || missingPrompt}
           onClick={() => void createGeneration()}>
           {creating ? <Loader2 size={16} className="animate-spin" /> : <GitBranchPlus size={16} />}
           {created ? 'Nœud créé dans le workflow' : 'Générer depuis ces annotations'}</button>}

@@ -22,6 +22,7 @@ const { compileDocument, localCapabilities } = await import(await moduleUrl('com
 const { renderLocal } = await import(await moduleUrl('local'))
 const { documentKey, loadDocument, saveDocument } = await import(await moduleUrl('storage'))
 const { schema } = await import(await moduleUrl('schema'))
+const { vrlPrompt } = await import(await moduleUrl('prompt'))
 
 const schemaFile = new URL('vrl.schema.json', root)
 const schemaText = JSON.stringify(schema, null, 2) + '\n'
@@ -40,10 +41,10 @@ const box = (x, y, width, height) => ({ kind: 'rect', x, y, width, height })
 const pixels = (value = 100) => ({ width: 4, height: 2, data: new Uint8ClampedArray(Array.from({ length: 8 }, () => [value, value, value, 255]).flat()) })
 const run = (input, ...annotations) => renderLocal(input, compileDocument(doc(...annotations)))
 
-test('registers 18 operations and validates exchange documents strictly', () => {
-  assert.equal(Object.keys(core.operations).length, 18)
+test('registers 19 operations and validates exchange documents strictly', () => {
+  assert.equal(Object.keys(core.operations).length, 19)
   assert.equal(schema.annotations, undefined)
-  assert.equal(schema.properties.annotations.items.oneOf.length, 18)
+  assert.equal(schema.properties.annotations.items.oneOf.length, 19)
   const valid = doc({ op: 'dodge', region: global, params: { ev: 0.5 } })
   assert.deepEqual(core.parseDocument(JSON.parse(core.serializeDocument(valid))), valid)
   assert.throws(() => core.parseDocument({ ...valid, schemaVersion: '2.0' }), /Version/)
@@ -122,4 +123,17 @@ test('stores valid revisions by account and image and detects stale writes', () 
   assert.throws(() => saveDocument(key, { ...original, revision: 2 }, null), /autre onglet/)
   saveDocument(key, { ...original, revision: 2 }, 1)
   assert.equal(loadDocument(key).revision, 2)
+})
+
+test('« Générer ici » carries a prompt, validates it and only runs through a generation model', () => {
+  const create = (prompt) => ({ op: 'create', region: box(0.25, 0, 0.5, 1), params: { prompt } })
+  const valid = doc(create('a golden watch on the wrist'))
+  assert.deepEqual(core.parseDocument(JSON.parse(core.serializeDocument(valid))), valid)
+  assert.equal(core.createAnnotation('create', global, 0).params.prompt, '')
+  assert.throws(() => core.parseDocument(doc(create('x'.repeat(501)))), /paramètres/)
+  assert.throws(() => core.parseDocument(doc({ op: 'create', region: global, params: {} })), /paramètres/)
+  assert.throws(() => compileDocument(valid), /Générer depuis ces annotations/)
+  const prompt = vrlPrompt(valid, true)
+  assert.match(prompt, /1\. Generate inside the rectangular area .*: a golden watch on the wrist\./)
+  assert.match(prompt, /change nothing outside this area/)
 })

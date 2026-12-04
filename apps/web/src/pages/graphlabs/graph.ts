@@ -104,6 +104,12 @@ export interface Viewport {
 export interface Graph {
   nodes: GraphNode[]
   edges: GraphEdge[]
+  /**
+   * Wires kept from before a model change that the current model cannot take
+   * (port gone or full). Drawn apart, never used; they come back into `edges`
+   * when the node takes them again.
+   */
+  dormantEdges?: GraphEdge[]
   nodeCounters: Record<string, number>
   viewport: Viewport
 }
@@ -230,6 +236,29 @@ export function defaultOptions(model: CatalogModel | undefined): Record<string, 
   return options
 }
 
+/** Options for `model`, keeping the previous values it still accepts. */
+export function carryOptions(model: CatalogModel | undefined, previous: Record<string, string>): Record<string, string> {
+  const options: Record<string, string> = {}
+  for (const opt of model?.options ?? []) {
+    const kept = previous[opt.name]
+    options[opt.name] = kept && (!opt.values || opt.values.includes(kept)) ? kept : (opt.default ?? '')
+  }
+  return options
+}
+
+/** The variant of a text-only model that takes reference images (e.g. Création → Retouche). */
+export function referenceVariantOf(model: CatalogModel | undefined, catalog: CatalogModel[]): CatalogModel | undefined {
+  if (!model) return undefined
+  const id = model.id === 'flux-3/klein-text-to-image'
+    ? 'flux-3/klein-edit-image'
+    : model.id === 'minimax-h3/text-to-image'
+      ? 'minimax-h3/image-edit'
+      : model.id.replace(/text-to-(image|video)$/, 'image-to-$1')
+  return id !== model.id
+    ? catalog.find((item) => item.id === id && item.available && item.imageInputs.max > 0)
+    : undefined
+}
+
 /** Starter workflow: TEXT #1 → IMAGE GEN #1 → SORTIES #1. */
 export function starterGraph(catalog: CatalogModel[]): Graph {
   const model = defaultModel(catalog, 'image')
@@ -279,9 +308,11 @@ export function normalizeGraph(raw: unknown): Graph {
       edges[index] = { ...legacy[1], targetHandle: 'endFrame' }
     }
   }
+  const dormantEdges = Array.isArray(g.dormantEdges) ? g.dormantEdges.filter((e) => e && e.id && e.source && e.target) : []
   return {
     nodes,
     edges,
+    ...(dormantEdges.length ? { dormantEdges } : {}),
     nodeCounters: g.nodeCounters ?? {},
     viewport: g.viewport ?? { x: 0, y: 0, zoom: 1 },
   }
@@ -386,22 +417,46 @@ export function removeNode(graph: Graph, nodeId: string): Graph {
     ...graph,
     nodes: graph.nodes.filter((n) => n.id !== nodeId),
     edges: graph.edges.filter((e) => e.source !== nodeId && e.target !== nodeId),
+    ...(graph.dormantEdges
+      ? { dormantEdges: graph.dormantEdges.filter((e) => e.source !== nodeId && e.target !== nodeId) }
+      : {}),
   }
 }
 
-/** Removes wires whose ports no longer exist (e.g. after a model change). */
-export function pruneEdges(graph: Graph, catalog: CatalogModel[]): Graph {
-  const edges = graph.edges.filter((e) => {
-    const s = graph.nodes.find((n) => n.id === e.source)
-    const t = graph.nodes.find((n) => n.id === e.target)
-    return (
-      s &&
-      t &&
-      outputPorts(s).some((p) => p.id === e.sourceHandle) &&
-      inputPorts(t, catalog).some((p) => p.id === e.targetHandle)
-    )
-  })
-  return edges.length === graph.edges.length ? graph : { ...graph, edges }
+/**
+ * After a model change: wires a node can no longer take (port gone, or more
+ * images than the model accepts) become dormant instead of being deleted,
+ * and dormant wires it takes again come back. Wires to deleted nodes go.
+ */
+export function reconcileEdges(graph: Graph, catalog: CatalogModel[]): Graph {
+  const byId = new Map(graph.nodes.map((n) => [n.id, n]))
+  const used = new Map<string, number>()
+  const active: GraphEdge[] = []
+  const dormant: GraphEdge[] = []
+  const same = (a: GraphEdge, b: GraphEdge) =>
+    a.source === b.source && a.sourceHandle === b.sourceHandle && a.target === b.target && a.targetHandle === b.targetHandle
+  const place = (e: GraphEdge) => {
+    const s = byId.get(e.source)
+    const t = byId.get(e.target)
+    if (!s || !t || active.some((x) => same(x, e)) || dormant.some((x) => same(x, e))) return
+    const port = outputPorts(s).some((p) => p.id === e.sourceHandle)
+      ? inputPorts(t, catalog).find((p) => p.id === e.targetHandle)
+      : undefined
+    const key = `${t.id}:${e.targetHandle}`
+    const count = used.get(key) ?? 0
+    const capacity = t.type === 'generate' ? (port?.max ?? 1) : Infinity
+    if (port && count < capacity) {
+      used.set(key, count + 1)
+      active.push(e)
+    } else dormant.push(e)
+  }
+  // Current wires keep priority over dormant ones for the free inputs.
+  graph.edges.forEach(place)
+  ;(graph.dormantEdges ?? []).forEach(place)
+  const ids = (list: GraphEdge[] = []) => list.map((e) => e.id).join(',')
+  if (ids(active) === ids(graph.edges) && ids(dormant) === ids(graph.dormantEdges)) return graph
+  const { dormantEdges: _previous, ...rest } = graph
+  return dormant.length ? { ...rest, edges: active, dormantEdges: dormant } : { ...rest, edges: active }
 }
 
 export function updateNode(graph: Graph, nodeId: string, patch: (node: GraphNode) => GraphNode): Graph {

@@ -52,6 +52,7 @@ function action(a: Annotation): string {
       return `Extend the canvas (${sides.join(', ')}) and fill the new space consistently with the scene`
     }
     case 'rotate': return `Rotate the image by ${a.params.degrees}°`
+    case 'create': return `Generate ${where.replace(/^in the /, 'inside the ')}: ${a.params.prompt.trim() || 'a natural improvement consistent with the scene'}. Blend it seamlessly with the surrounding lighting, perspective and style, and change nothing outside this area`
     case 'preserve': return `Keep everything ${where} exactly unchanged`
   }
 }
