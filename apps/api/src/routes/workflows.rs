@@ -7,7 +7,7 @@ use crate::{
     auth::AuthUser,
     error::AppResult,
     extract::{Json, Path},
-    modules::workflows,
+    modules::{collaborators, workflows},
     state::AppState,
 };
 
@@ -85,4 +85,62 @@ pub async fn delete(
 ) -> AppResult<StatusCode> {
     workflows::delete(&state.db, auth.id, project_id, workflow_id).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+pub struct CollaboratorBody {
+    role: String,
+}
+
+/// `GET /projects/{id}/workflows/{workflow_id}/collaborators` — the owner's
+/// classmates with their access to the workflow (owner only).
+pub async fn collaborators(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path((project_id, workflow_id)): Path<(Uuid, Uuid)>,
+) -> AppResult<Json<Vec<collaborators::Person>>> {
+    Ok(Json(
+        collaborators::list(&state.db, auth.id, project_id, workflow_id).await?,
+    ))
+}
+
+/// `PUT /projects/{id}/workflows/{workflow_id}/collaborators/{user_id}` —
+/// invites a classmate as `viewer` or `editor`, or changes their role.
+pub async fn set_collaborator(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path((project_id, workflow_id, user_id)): Path<(Uuid, Uuid, Uuid)>,
+    Json(body): Json<CollaboratorBody>,
+) -> AppResult<Json<Vec<collaborators::Person>>> {
+    collaborators::set(
+        &state.db,
+        auth.id,
+        project_id,
+        workflow_id,
+        user_id,
+        &body.role,
+    )
+    .await?;
+    Ok(Json(
+        collaborators::list(&state.db, auth.id, project_id, workflow_id).await?,
+    ))
+}
+
+/// `DELETE /projects/{id}/workflows/{workflow_id}/collaborators/{user_id}` —
+/// the owner removes a collaborator, or a collaborator leaves.
+pub async fn remove_collaborator(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path((project_id, workflow_id, user_id)): Path<(Uuid, Uuid, Uuid)>,
+) -> AppResult<StatusCode> {
+    collaborators::remove(&state.db, auth.id, project_id, workflow_id, user_id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// `GET /workflows/shared` — workflows classmates shared with the caller.
+pub async fn shared(
+    State(state): State<AppState>,
+    auth: AuthUser,
+) -> AppResult<Json<Vec<collaborators::SharedWorkflow>>> {
+    Ok(Json(collaborators::shared_with(&state.db, auth.id).await?))
 }

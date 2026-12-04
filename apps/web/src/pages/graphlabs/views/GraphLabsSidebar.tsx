@@ -16,10 +16,11 @@ import {
   Sparkles,
   Sun,
   Swords,
+  UserRoundPlus,
   Users,
   Workflow as WorkflowIcon,
 } from 'lucide-react'
-import type { Project } from '../../../api/studio'
+import type { Project, SharedWorkflow } from '../../../api/studio'
 
 export type GraphLabsSectionId =
   | 'dashboard'
@@ -54,6 +55,10 @@ interface GraphLabsSidebarProps {
   selectedProjectId: string | null
   onSelectProject: (projectId: string | null) => void
   onCreateProject: (name: string) => Promise<void>
+  /** Workflows classmates shared with the user, and the one open. */
+  shared?: SharedWorkflow[]
+  activeSharedId?: string | null
+  onOpenShared?: (workflow: SharedWorkflow) => void
   theme: string
   toggleTheme?: () => void
   collapsed: boolean
@@ -74,6 +79,9 @@ export function GraphLabsSidebar({
   selectedProjectId,
   onSelectProject,
   onCreateProject,
+  shared = [],
+  activeSharedId = null,
+  onOpenShared,
   theme,
   toggleTheme,
   collapsed,
@@ -304,6 +312,44 @@ export function GraphLabsSidebar({
                       </li>
                     )
                   })}
+                </ul>
+              </section>
+            )}
+
+            {!collapsed && shared.length > 0 && (
+              <section aria-labelledby="gl-shared-heading" className="pt-3 border-t border-stone-200/70 dark:border-white/[0.08]">
+                <h2
+                  id="gl-shared-heading"
+                  className="px-2 mb-2 text-[10px] font-bold uppercase tracking-widest text-stone-400"
+                >
+                  Partagés avec moi
+                </h2>
+                <ul className="flex flex-col gap-0.5">
+                  {shared.map((w) => (
+                    <li key={w.id}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onOpenShared?.(w)
+                          onCloseMobile()
+                        }}
+                        title={`${w.name} · ${w.ownerName} · ${w.role === 'editor' ? 'Édition' : 'Lecture seule'}`}
+                        className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-xl text-xs font-medium transition-colors ${
+                          activeSharedId === w.id
+                            ? 'bg-[#C8B5F5]/22 dark:bg-[#C8B5F5]/15 text-stone-900 dark:text-white border border-[#C8B5F5]/55'
+                            : 'text-stone-600 dark:text-stone-400 hover:bg-stone-100/80 dark:hover:bg-white/[0.05]'
+                        }`}
+                      >
+                        <UserRoundPlus size={13} className="text-stone-400 shrink-0" />
+                        <span className="min-w-0 text-left">
+                          <span className="block truncate">{w.name}</span>
+                          <span className="block truncate text-[10px] font-normal text-stone-400">
+                            {w.ownerName} · {w.role === 'editor' ? 'Édition' : 'Lecture'}
+                          </span>
+                        </span>
+                      </button>
+                    </li>
+                  ))}
                 </ul>
               </section>
             )}

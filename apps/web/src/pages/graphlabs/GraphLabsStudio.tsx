@@ -16,6 +16,7 @@ import {
   Sparkles,
   Sun,
   Trash2,
+  UserRoundPlus,
   X,
 } from 'lucide-react'
 import { fetchSources, formatCredits, type PaymentSource } from '../../api/billing'
@@ -34,13 +35,16 @@ import {
   listAllMedia,
   listClassBattles,
   listProjects,
+  listSharedWorkflows,
   listWorkflows,
+  removeCollaborator,
   saveWorkflow,
   startGeneration,
   uploadMedia,
   type CatalogModel,
   type Media,
   type Project,
+  type SharedWorkflow,
   type WorkflowSummary,
 } from '../../api/studio'
 import { AuthModal } from '../../components/AuthModal'
@@ -50,6 +54,7 @@ import '../../styles/graphlabs-studio.css'
 import { defaultOptions, generationInputError, imagesFor, isVideoGenerationNode, mediaForInput, normalizeGraph, promptFor, recordGeneration, starterGraph, syncOutputs, uid, updateNode, type Graph, type GraphNode } from './graph'
 import { GraphCanvas } from './GraphCanvas'
 import { BlockedControl } from './BlockedControl'
+import { ShareWorkflowDialog } from './views/ShareWorkflowDialog'
 import { GraphLabsDemo } from './GraphLabsDemo'
 import { useTheme } from './useTheme'
 import { applyPatch, useLiveWorkflow, type GraphPatch, type LivePeer } from './useLiveWorkflow'
@@ -245,6 +250,14 @@ function Studio({
   const supervising = supervisedId !== null
   const [supervisedName, setSupervisedName] = useState('')
   const [invisible, setInvisible] = useState(true)
+  // Guest: a classmate's workflow shared with this user (`?shared=<workflowId>`).
+  const [shared, setShared] = useState<SharedWorkflow[] | null>(null)
+  const sharedParam = params.get('shared')
+  const guest = sharedParam !== null && !supervising
+  const guestEntry = guest ? shared?.find((w) => w.id === sharedParam) : undefined
+  // Not the user's own workspace: no generation, no new workflows, personal viewport.
+  const visiting = supervising || guest
+  const [shareOpen, setShareOpen] = useState(false)
   const [reloadKey, setReloadKey] = useState(0)
   const loadedViewport = useRef<Graph['viewport'] | null>(null)
 
@@ -396,7 +409,9 @@ function Studio({
         updateUrl({ project: list[0]?.id ?? null, workflow: null })
       }
     }
-    if (supervisedId) {
+    if (guest) {
+      // The shared workflow alone: see the guest effect below.
+    } else if (supervisedId) {
       fetchSupervisedWorkspace(supervisedId)
         .then((ws) => {
           if (!active) return
@@ -418,11 +433,35 @@ function Studio({
       active = false
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [supervisedId])
+  }, [supervisedId, guest])
+
+  // Workflows classmates shared with the user (sidebar, guest mode).
+  const refreshShared = useCallback(() => {
+    listSharedWorkflows()
+      .then(setShared)
+      .catch(() => setShared([]))
+  }, [])
+  useEffect(refreshShared, [refreshShared, sharedParam])
+
+  // Guest mode: open the shared workflow in its owner's project.
+  useEffect(() => {
+    if (!guest || shared === null) return
+    if (!guestEntry) {
+      setError('Ce workflow n’est plus partagé avec vous.')
+      setParams(new URLSearchParams({ tab: 'studio' }), { replace: true })
+      return
+    }
+    const { id, projectId: pid, name: wfName, updatedAt } = guestEntry
+    setWorkflows([{ id, projectId: pid, name: wfName, createdAt: updatedAt, updatedAt }])
+    if (projectId !== guestEntry.projectId || workflowId !== guestEntry.id) {
+      updateUrl({ project: guestEntry.projectId, workflow: guestEntry.id })
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [guest, guestEntry, shared])
 
   // Workflows of selected project.
   useEffect(() => {
-    if (!projectId || catalog.length === 0) return
+    if (!projectId || catalog.length === 0 || guest) return
     let active = true
     const boot = workflowsBoot.current
     if (!boot.has(projectId)) {
@@ -450,7 +489,7 @@ function Studio({
       active = false
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [projectId, catalog.length, supervising])
+  }, [projectId, catalog.length, supervising, guest])
 
   // Open selected workflow.
   useEffect(() => {
@@ -464,7 +503,7 @@ function Studio({
         const loaded = syncOutputs(normalizeGraph(wf.graph))
         loadedViewport.current = loaded.viewport
         liveRef.current.resetBase(loaded)
-        setGraph(supervising ? loaded : withHandedPrompt(loaded))
+        setGraph(visiting ? loaded : withHandedPrompt(loaded))
         setName(wf.name)
         setSaveState('saved')
       })
@@ -490,9 +529,10 @@ function Studio({
           const saved = await saveWorkflow(
             projectId,
             workflowId,
-            // A supervisor's pan and zoom are their own: keep the student's.
-            supervising && loadedViewport.current ? { ...current, viewport: loadedViewport.current } : current,
-            nameRef.current.trim() || undefined,
+            // A visitor's pan and zoom are their own: keep the owner's.
+            visiting && loadedViewport.current ? { ...current, viewport: loadedViewport.current } : current,
+            // Only the owner (or a supervisor) renames the workflow.
+            guest ? undefined : nameRef.current.trim() || undefined,
           )
           setWorkflows((list) =>
             list.map((w) =>
@@ -519,7 +559,7 @@ function Studio({
     } finally {
       pendingSave.current = null
     }
-  }, [projectId, workflowId, supervising])
+  }, [projectId, workflowId, visiting, guest])
 
   useEffect(() => {
     if (!dirty.current) return
@@ -528,7 +568,8 @@ function Studio({
   }, [graph, name, persist])
 
   // Live room of the open workflow: presence, cursors, node patches.
-  const watchOnly = supervising && invisible
+  // Invisible supervisors and invited viewers only watch.
+  const watchOnly = (supervising && invisible) || (guest && guestEntry?.role !== 'editor')
   const live = useLiveWorkflow({
     workflowId: activeSection === 'studio' ? workflowId : null,
     invisible: supervising && invisible,
@@ -551,18 +592,18 @@ function Studio({
         next.edges === current.edges &&
         next.nodeCounters === current.nodeCounters
       if (watchOnly && !viewportOnly) {
-        // Invisible supervisors only watch: ignore edits.
+        // Watchers do not edit: ignore it.
         setWatchNotice(true)
         return
       }
-      // Panning and zooming are personal while supervising.
-      if (!(supervising && viewportOnly)) dirty.current = true
+      // Panning and zooming are personal while visiting.
+      if (!(visiting && viewportOnly)) dirty.current = true
       // Sorties keep what reached them, even once unwired.
       const synced = viewportOnly ? next : syncOutputs(next)
       setGraph(synced)
       liveRef.current.publish(synced)
     },
-    [watchOnly, supervising],
+    [watchOnly, visiting],
   )
 
   const patchNode = useCallback((nodeId: string, patch: (n: GraphNode) => GraphNode) => {
@@ -679,7 +720,7 @@ function Studio({
     .join(',')
 
   useEffect(() => {
-    if (!runningJobs || supervising) return
+    if (!runningJobs || visiting) return
     const t = window.setInterval(async () => {
       for (const entry of runningJobs.split(',')) {
         const [nodeId, jobId] = entry.split('|')
@@ -709,7 +750,7 @@ function Studio({
       }
     }, POLL_MS)
     return () => window.clearInterval(t)
-  }, [runningJobs, patchNode, supervising])
+  }, [runningJobs, patchNode, visiting])
 
   // Apply AI Chat suggested prompt straight into the first TEXT node in AI Studio
   const handleApplyChatPrompt = useCallback(
@@ -833,6 +874,31 @@ function Studio({
     setParams(new URLSearchParams({ tab }), { replace: true })
   }
 
+  /** Leaves a shared workflow for the user's own workspace. */
+  async function exitGuest(tab: GraphLabsSectionId = 'studio', project?: string) {
+    if (!(await persist())) return
+    const next = new URLSearchParams({ tab })
+    if (project) next.set('project', project)
+    setParams(next, { replace: true })
+  }
+
+  async function openShared(w: SharedWorkflow) {
+    if (!(await persist())) return
+    setParams(new URLSearchParams({ tab: 'studio', shared: w.id, project: w.projectId, workflow: w.id }), { replace: true })
+  }
+
+  async function leaveShared() {
+    if (!guestEntry) return
+    if (!window.confirm(`Quitter « ${guestEntry.name} » ? ${guestEntry.ownerName} devra vous inviter de nouveau.`)) return
+    try {
+      await removeCollaborator(guestEntry.projectId, guestEntry.id, user.id)
+      refreshShared()
+      await exitGuest()
+    } catch (e) {
+      setError(errorMessage(e))
+    }
+  }
+
   async function openWorkspace(studentId: string) {
     if (!(await persist())) return
     setInvisible(true)
@@ -849,6 +915,10 @@ function Studio({
             await exitSupervision(section)
             return
           }
+          if (guest && section !== 'studio') {
+            await exitGuest(section)
+            return
+          }
           if (activeSection === 'studio') await persist()
           updateUrl({ tab: section })
         }}
@@ -859,13 +929,20 @@ function Studio({
             setGalleryFolderFilter(id)
             return
           }
+          if (id && guest) {
+            await exitGuest('studio', id)
+            return
+          }
           if (id) {
             if (!(await persist())) return
             updateUrl({ project: id, workflow: null })
           }
         }}
+        shared={shared ?? []}
+        activeSharedId={guest ? sharedParam : null}
+        onOpenShared={(w) => void openShared(w)}
         onCreateProject={async (folderName) => {
-          if (supervising) {
+          if (visiting) {
             setError('Les dossiers se créent depuis votre propre espace.')
             return
           }
@@ -919,7 +996,7 @@ function Studio({
                     </option>
                   ))}
                 </select>
-                {!supervising && (<>
+                {!visiting && (<>
                 <button
                   type="button"
                   onClick={() => void handleNewWorkflow()}
@@ -944,7 +1021,7 @@ function Studio({
                   <input
                     aria-label="Nom du workflow"
                     value={name}
-                    readOnly={watchOnly}
+                    readOnly={watchOnly || guest}
                     maxLength={120}
                     onChange={(e) => {
                       dirty.current = true
@@ -955,6 +1032,16 @@ function Studio({
                 )}
                 <SaveBadge state={saveState} />
                 <PresenceChips peers={live.peers} />
+                {!visiting && graph && projectId && workflowId && (
+                  <button
+                    type="button"
+                    onClick={() => setShareOpen(true)}
+                    title="Inviter des membres de vos classes sur ce workflow"
+                    className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium border border-stone-200/80 dark:border-white/10 text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-white/[0.06] shrink-0"
+                  >
+                    <UserRoundPlus size={12} /> Partager
+                  </button>
+                )}
               </>
             ) : (
               <span className="text-xs font-semibold uppercase tracking-widest text-stone-500 dark:text-stone-400">
@@ -969,7 +1056,7 @@ function Studio({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            {!supervising && (activeSection === 'studio' || activeSection === 'galerie') && (
+            {!visiting && (activeSection === 'studio' || activeSection === 'galerie') && (
               <>
                 {sources && sources.length === 0 && (
                   <Link
@@ -1000,7 +1087,7 @@ function Studio({
                 )}
               </>
             )}
-            {activeSection === 'studio' && !supervising && (
+            {activeSection === 'studio' && !visiting && (
               <>
                 <BlockedControl reason={batchBlockedReason}>
                   <button
@@ -1044,7 +1131,26 @@ function Studio({
           />
         )}
 
-        {!supervising && videoPolicy === 'blocked' && (
+        {guest && guestEntry && (
+          <GuestBanner
+            workflow={guestEntry}
+            notice={watchNotice && watchOnly}
+            peers={live.peers}
+            onLeave={() => void leaveShared()}
+            onExit={() => void exitGuest()}
+          />
+        )}
+
+        {shareOpen && projectId && workflowId && (
+          <ShareWorkflowDialog
+            projectId={projectId}
+            workflowId={workflowId}
+            workflowName={name || 'ce workflow'}
+            onClose={() => setShareOpen(false)}
+          />
+        )}
+
+        {!visiting && videoPolicy === 'blocked' && (
           <div role="status" className="flex shrink-0 items-center gap-2 border-b border-amber-200 bg-amber-50 px-5 py-2 text-xs text-amber-900 dark:border-amber-400/20 dark:bg-amber-400/10 dark:text-amber-200">
             <LockKeyhole size={14} aria-hidden />
             Votre administrateur a bloqué la génération de vidéo.
@@ -1101,11 +1207,17 @@ function Studio({
                   onOpenSettings={() => updateUrl({ tab: 'parametres' })}
                   onChange={changeGraph}
                   onRun={run}
-                  blockedReason={supervising ? 'Les générations se lancent depuis le compte de l’élève.' : undefined}
-                  videoBlockedReason={supervising ? undefined : videoBlockedReason}
+                  blockedReason={
+                    supervising
+                      ? 'Les générations se lancent depuis le compte de l’élève.'
+                      : guest
+                        ? `Les générations se lancent depuis le compte de ${guestEntry?.ownerName ?? 'son auteur'}.`
+                        : undefined
+                  }
+                  videoBlockedReason={visiting ? undefined : videoBlockedReason}
                   media={allMedia}
                   onUploadMedia={
-                    supervising
+                    visiting
                       ? undefined
                       : async (file) => {
                           if (!projectId) return null
@@ -1134,7 +1246,7 @@ function Studio({
 
             {/* Right-hand integrated AI Chat Sidebar */}
             <AiChatSidebar
-              open={chatOpen && !supervising}
+              open={chatOpen && !visiting}
               projectId={projectId}
               activePromptContext={activePromptContext}
               onClose={() => setChatOpen(false)}
@@ -1227,6 +1339,53 @@ function PresenceChips({ peers }: { peers: LivePeer[] }) {
         </span>
       ))}
     </span>
+  )
+}
+
+function GuestBanner({
+  workflow,
+  notice,
+  peers,
+  onLeave,
+  onExit,
+}: {
+  workflow: SharedWorkflow
+  notice: boolean
+  peers: LivePeer[]
+  onLeave: () => void
+  onExit: () => void
+}) {
+  const ownerHere = peers.some((p) => p.role === 'owner')
+  return (
+    <div className="relative z-30 flex flex-wrap items-center gap-x-3 gap-y-1.5 px-4 md:px-5 py-2 text-xs border-b border-[#C8B5F5]/60 bg-[#C8B5F5]/20 dark:bg-[#C8B5F5]/10 text-stone-800 dark:text-stone-100">
+      <span className="font-semibold">Workflow de {workflow.ownerName}</span>
+      <span className="inline-flex items-center gap-1 rounded-full bg-white/70 dark:bg-white/10 px-2 py-0.5 font-medium">
+        {workflow.role === 'editor' ? 'Édition' : 'Lecture seule'}
+      </span>
+      <span className="text-stone-500 dark:text-stone-400">
+        {ownerHere ? 'En ligne sur ce workflow' : 'Hors ligne sur ce workflow'}
+      </span>
+      {notice && (
+        <span className="text-[#5b3fd6] dark:text-[#d9ccff]">
+          Lecture seule : demandez l’accès en édition pour modifier les nœuds.
+        </span>
+      )}
+      <span className="flex-1" />
+      <button
+        type="button"
+        onClick={onLeave}
+        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full font-medium hover:bg-white/60 dark:hover:bg-white/10"
+      >
+        Ne plus suivre
+      </button>
+      <button
+        type="button"
+        onClick={onExit}
+        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full font-medium hover:bg-white/60 dark:hover:bg-white/10"
+      >
+        <X size={13} /> Mes workflows
+      </button>
+    </div>
   )
 }
 

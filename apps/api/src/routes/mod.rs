@@ -89,6 +89,15 @@ pub fn router(state: AppState) -> Router {
                 .patch(workflows::update)
                 .delete(workflows::delete),
         )
+        .route(
+            "/projects/{id}/workflows/{workflow_id}/collaborators",
+            get(workflows::collaborators),
+        )
+        .route(
+            "/projects/{id}/workflows/{workflow_id}/collaborators/{user_id}",
+            axum::routing::put(workflows::set_collaborator).delete(workflows::remove_collaborator),
+        )
+        .route("/workflows/shared", get(workflows::shared))
         .route("/media/{id}/content", get(media::content))
         // Signed temporary links for AI providers (no session)
         .route("/public/media/{id}", get(media::public_content))

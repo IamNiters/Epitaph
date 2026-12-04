@@ -142,6 +142,8 @@ pub async fn find_by_id(db: &PgPool, id: Uuid) -> AppResult<Media> {
 /// when both the owner's gallery and the media item are public, or any class
 /// member viewing an entry in a class Battle Prompt. Supervisors (site
 /// administrators, the owner's teachers) read everything via `can_read`.
+/// A classmate invited on a workflow reads the owner's media that workflow
+/// uses, whatever their visibility.
 pub async fn find_readable(db: &PgPool, user: Uuid, id: Uuid) -> AppResult<Media> {
     sqlx::query_as(&format!(
         "SELECT {COLUMNS} FROM media m
@@ -162,6 +164,13 @@ pub async fn find_readable(db: &PgPool, user: Uuid, id: Uuid) -> AppResult<Media
                  JOIN battle_sessions bs ON bs.id = be.battle_id
                  JOIN class_members cm ON cm.class_id = bs.class_id
                  WHERE be.media_id = m.id AND cm.user_id = $2
+             )
+             OR EXISTS (
+                 SELECT 1 FROM workflow_collaborators wc
+                 JOIN workflows w ON w.id = wc.workflow_id
+                 JOIN projects wp ON wp.id = w.project_id
+                 WHERE wc.user_id = $2 AND wp.owner_id = m.owner_id
+                   AND strpos(w.graph::text, m.id::text) > 0
              )
          )",
         can_read(2)

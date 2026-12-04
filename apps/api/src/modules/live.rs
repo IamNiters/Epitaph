@@ -20,7 +20,8 @@ pub struct Peer {
     pub conn_id: Uuid,
     pub user_id: Uuid,
     pub name: String,
-    /// `owner` (the workflow's author) or `supervisor` (teacher, admin).
+    /// `owner` (the workflow's author), `supervisor` (teacher, admin), or an
+    /// invited classmate: `editor` or `viewer` (read-only).
     pub role: &'static str,
     pub color: &'static str,
     /// Invisible supervisors are hidden from the owner and cannot edit.
