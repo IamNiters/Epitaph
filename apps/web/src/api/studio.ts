@@ -166,6 +166,9 @@ export const fetchKieMarketVariants = (slug: string, signal?: AbortSignal) =>
 
 // --- Generations ---------------------------------------------------------------
 
+export const fetchGenerationPermissions = (signal?: AbortSignal) =>
+  apiRequest<{ videoGenerationBlocked: boolean }>('/generations/permissions', { signal, cache: 'no-store' })
+
 export type JobStatus = 'queued' | 'running' | 'succeeded' | 'failed'
 
 export interface GenerationJob {

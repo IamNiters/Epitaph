@@ -28,6 +28,7 @@ import {
   Modal,
   ROLE_LABELS,
   SectionTitle,
+  VideoGenerationSetting,
   formatDateTime,
   fromLocalInput,
   useAction,
@@ -69,10 +70,12 @@ export function ClassPage() {
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
   const [classCode, setClassCode] = useState('')
+  const [videoBlocked, setVideoBlocked] = useState(false)
   const edit = useAction()
   const onEdit = async () => {
     if (await edit.run(async () => cls.setData(await updateClass(id, {
       name: name.trim(), description: description.trim(), joinCode: classCode.trim(),
+      videoGenerationBlocked: videoBlocked === cls.data?.videoGenerationBlocked ? undefined : videoBlocked,
     })))) {
       setEditOpen(false)
     }
@@ -132,10 +135,11 @@ export function ClassPage() {
                   setName(c.name)
                   setDescription(c.description)
                   setClassCode(c.joinCode ?? '')
+                  setVideoBlocked(c.videoGenerationBlocked)
                   setEditOpen(true)
                 }}
               >
-                <Pencil size={14} /> Modifier
+                <Pencil size={14} /> Paramètres
               </Button>
               <Button onClick={() => toggleArchive(!c.archived)} pending={manage.pending}>
                 {c.archived ? <ArchiveRestore size={14} /> : <Archive size={14} />} {c.archived ? 'Désarchiver' : 'Archiver'}
@@ -245,10 +249,11 @@ export function ClassPage() {
         </section>
       )}
 
-      <Modal title="Modifier la classe" open={editOpen} onClose={() => setEditOpen(false)} onSubmit={onEdit} submitLabel="Enregistrer" pending={edit.pending} error={edit.error}>
+      <Modal title="Paramètres de la classe" open={editOpen} onClose={() => setEditOpen(false)} onSubmit={onEdit} submitLabel="Enregistrer" pending={edit.pending} error={edit.error}>
         <Field label="Nom" value={name} onChange={setName} required maxLength={120} autoFocus />
         <Field label="Description" value={description} onChange={setDescription} multiline maxLength={2000} />
         <Field label="Code d’inscription des élèves" value={classCode} onChange={(value) => setClassCode(value.toUpperCase())} required maxLength={32} />
+        <VideoGenerationSetting blocked={videoBlocked} onChange={setVideoBlocked} />
       </Modal>
 
       <Modal title="Nouveau devoir" open={newOpen} onClose={() => setNewOpen(false)} onSubmit={onCreate} submitLabel="Publier" pending={create.pending} error={create.error}>

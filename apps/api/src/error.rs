@@ -17,6 +17,8 @@ pub enum AppError {
     InvalidCredentials,
     #[error("{0}")]
     Forbidden(String),
+    #[error("Votre administrateur a bloqué la génération de vidéo.")]
+    VideoGenerationBlocked,
     #[error("resource not found")]
     NotFound,
     #[error("{0}")]
@@ -48,6 +50,7 @@ impl AppError {
             Self::Unauthorized => (StatusCode::UNAUTHORIZED, "unauthorized"),
             Self::InvalidCredentials => (StatusCode::UNAUTHORIZED, "invalid_credentials"),
             Self::Forbidden(_) => (StatusCode::FORBIDDEN, "forbidden"),
+            Self::VideoGenerationBlocked => (StatusCode::FORBIDDEN, "video_generation_blocked"),
             Self::NotFound => (StatusCode::NOT_FOUND, "not_found"),
             Self::Conflict(_) => (StatusCode::CONFLICT, "conflict"),
             Self::PayloadTooLarge(_) => (StatusCode::PAYLOAD_TOO_LARGE, "payload_too_large"),

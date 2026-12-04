@@ -68,6 +68,7 @@ pub struct UpdateOrgBody {
     name: Option<String>,
     #[serde(default, deserialize_with = "nullable")]
     join_code: Option<Option<String>>,
+    video_generation_blocked: Option<bool>,
 }
 
 pub async fn update_org(
@@ -76,7 +77,15 @@ pub async fn update_org(
     Path(id): Path<Uuid>,
     Json(body): Json<UpdateOrgBody>,
 ) -> AppResult<Json<Organization>> {
-    edu::require_org_role(&state.db, id, auth.id, MANAGERS).await?;
+    let allowed = if body.video_generation_blocked.is_some()
+        && body.name.is_none()
+        && body.join_code.is_none()
+    {
+        &["owner", "admin", "teacher"][..]
+    } else {
+        MANAGERS
+    };
+    edu::require_org_role(&state.db, id, auth.id, allowed).await?;
     let name = body
         .name
         .as_deref()
@@ -92,6 +101,7 @@ pub async fn update_org(
         id,
         name.as_deref(),
         code.as_ref().map(|code| code.as_deref()),
+        body.video_generation_blocked,
     )
     .await?;
     Ok(Json(edu::find_org(&state.db, auth.id, id).await?))
@@ -261,6 +271,7 @@ pub struct UpdateClassBody {
     description: Option<String>,
     archived: Option<bool>,
     join_code: Option<String>,
+    video_generation_blocked: Option<bool>,
 }
 
 pub async fn update_class(
@@ -292,6 +303,7 @@ pub async fn update_class(
         description.as_deref(),
         body.archived,
         code.as_deref(),
+        body.video_generation_blocked,
     )
     .await?;
     Ok(Json(edu::find_class(&state.db, auth.id, id).await?))

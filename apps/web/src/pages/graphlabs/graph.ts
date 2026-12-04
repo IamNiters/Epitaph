@@ -81,6 +81,12 @@ export type GraphNode =
   | (NodeBase & { type: 'generate'; data: GenerateData })
   | (NodeBase & { type: 'output'; data: OutputData })
 
+export function isVideoGenerationNode(node: GraphNode, catalog: CatalogModel[]): boolean {
+  if (node.type !== 'generate') return false
+  const { kind, model } = node.data
+  return kind === 'video' || catalog.some((item) => item.id === model && item.kind === 'video')
+}
+
 export interface GraphEdge {
   id: string
   source: string

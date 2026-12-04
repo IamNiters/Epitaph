@@ -6,6 +6,7 @@ import {
   CloudOff,
   Eye,
   EyeOff,
+  LockKeyhole,
   Loader2,
   MessageSquare,
   Moon,
@@ -27,6 +28,7 @@ import {
   fetchCatalog,
   fetchGeneration,
   fetchSupervisedWorkspace,
+  fetchGenerationPermissions,
   fetchWorkflow,
   mediaUrl,
   listAllMedia,
@@ -45,8 +47,9 @@ import { AuthModal } from '../../components/AuthModal'
 import { useAuth } from '../../context/AuthContext'
 import { defaults, previewStyle, readWorkspacePreview } from '../../design-theme'
 import '../../styles/graphlabs-studio.css'
-import { defaultOptions, generationInputError, imagesFor, mediaForInput, normalizeGraph, promptFor, recordGeneration, starterGraph, syncOutputs, uid, updateNode, type Graph, type GraphNode } from './graph'
+import { defaultOptions, generationInputError, imagesFor, isVideoGenerationNode, mediaForInput, normalizeGraph, promptFor, recordGeneration, starterGraph, syncOutputs, uid, updateNode, type Graph, type GraphNode } from './graph'
 import { GraphCanvas } from './GraphCanvas'
+import { BlockedControl } from './BlockedControl'
 import { GraphLabsDemo } from './GraphLabsDemo'
 import { useTheme } from './useTheme'
 import { applyPatch, useLiveWorkflow, type GraphPatch, type LivePeer } from './useLiveWorkflow'
@@ -64,6 +67,8 @@ type SaveState = 'idle' | 'saving' | 'saved' | 'error'
 
 const POLL_MS = 3000
 const AUTOSAVE_MS = 900
+const PERMISSIONS_REFRESH_MS = 15_000
+const VIDEO_BLOCK_TOOLTIP = 'votre administrateur à bloqué la génération de vidéo'
 const VALID_SECTIONS = new Set<GraphLabsSectionId>([
   'dashboard',
   'classe',
@@ -244,6 +249,36 @@ function Studio({
   const loadedViewport = useRef<Graph['viewport'] | null>(null)
 
   const [catalog, setCatalog] = useState<CatalogModel[]>([])
+  const [videoPolicy, setVideoPolicy] = useState<'checking' | 'unavailable' | 'allowed' | 'blocked'>('checking')
+  const videoBlockedReason = videoPolicy === 'allowed' ? undefined
+    : videoPolicy === 'blocked' ? VIDEO_BLOCK_TOOLTIP
+    : videoPolicy === 'unavailable' ? 'Autorisation de génération vidéo indisponible.'
+    : 'Vérification de l’autorisation de génération vidéo…'
+
+  useEffect(() => {
+    let request: AbortController | undefined
+    async function refresh() {
+      request?.abort()
+      const current = new AbortController()
+      request = current
+      try {
+        const permissions = await fetchGenerationPermissions(current.signal)
+        if (!current.signal.aborted) setVideoPolicy(permissions.videoGenerationBlocked ? 'blocked' : 'allowed')
+      } catch {
+        if (!current.signal.aborted) setVideoPolicy((policy) => policy === 'checking' ? 'unavailable' : policy)
+      }
+    }
+    void refresh()
+    const timer = window.setInterval(() => {
+      if (!document.hidden) void refresh()
+    }, PERMISSIONS_REFRESH_MS)
+    window.addEventListener('focus', refresh)
+    return () => {
+      request?.abort()
+      window.clearInterval(timer)
+      window.removeEventListener('focus', refresh)
+    }
+  }, [user.id])
   // Payment sources (own key, class keys, organization keys) and the one
   // chosen for generations, remembered per user in this browser.
   const [sources, setSources] = useState<PaymentSource[] | null>(null)
@@ -575,6 +610,7 @@ function Studio({
       const g = graphRef.current
       const node = g?.nodes.find((n) => n.id === nodeId)
       if (!g || !node || node.type !== 'generate' || !projectId) return
+      if (videoBlockedReason && isVideoGenerationNode(node, catalog)) return
       const model = catalog.find((item) => item.id === node.data.model)
       if (!model?.available || generationInputError(g, nodeId, model)) return
       const prompt = promptFor(g, nodeId) ?? ''
@@ -602,6 +638,16 @@ function Studio({
             : n,
         )
       } catch (e) {
+        if (isApiError(e) && e.code === 'video_generation_blocked') {
+          setVideoPolicy('blocked')
+          patchNode(nodeId, (n) => n.type === 'generate'
+            ? {
+                ...n,
+                data: { ...n.data, status: node.data.status, error: node.data.error },
+              }
+            : n)
+          return
+        }
         patchNode(nodeId, (n) =>
           n.type === 'generate'
             ? { ...n, data: { ...n.data, status: 'failed', error: errorMessage(e) } }
@@ -609,12 +655,13 @@ function Studio({
         )
       }
     },
-    [projectId, patchNode, activeSource, refreshSources, catalog],
+    [projectId, patchNode, activeSource, refreshSources, catalog, videoBlockedReason],
   )
 
   const runnable = (g: Graph) =>
     g.nodes.filter((n) => {
       if (n.type !== 'generate' || n.data.status === 'running' || n.data.status === 'queued') return false
+      if (videoBlockedReason && isVideoGenerationNode(n, catalog)) return false
       const model = catalog.find((m) => m.id === n.data.model)
       return Boolean(
         model?.available &&
@@ -776,6 +823,9 @@ function Studio({
   }
 
   const readyCount = graph ? runnable(graph).length : 0
+  const batchBlockedReason = readyCount === 0 && graph?.nodes.some((node) => isVideoGenerationNode(node, catalog))
+    ? videoBlockedReason
+    : undefined
 
   /** Leaves a student's workspace and returns to the class view. */
   async function exitSupervision(tab: GraphLabsSectionId = 'classe') {
@@ -952,14 +1002,16 @@ function Studio({
             )}
             {activeSection === 'studio' && !supervising && (
               <>
-                <button
-                  type="button"
-                  disabled={!graph || readyCount === 0}
-                  onClick={() => graph && runnable(graph).forEach((n) => void run(n.id))}
-                  className="btn-primary inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-medium disabled:opacity-45 disabled:cursor-not-allowed"
-                >
-                  <Play size={13} /> Tout générer
-                </button>
+                <BlockedControl reason={batchBlockedReason}>
+                  <button
+                    type="button"
+                    disabled={!graph || readyCount === 0}
+                    onClick={() => graph && runnable(graph).forEach((n) => void run(n.id))}
+                    className="btn-primary inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-medium disabled:opacity-45 disabled:cursor-not-allowed"
+                  >
+                    <Play size={13} /> Tout générer
+                  </button>
+                </BlockedControl>
                 <button
                   type="button"
                   onClick={() => setChatOpen((o) => !o)}
@@ -990,6 +1042,13 @@ function Studio({
             peers={live.peers}
             onExit={() => void exitSupervision()}
           />
+        )}
+
+        {!supervising && videoPolicy === 'blocked' && (
+          <div role="status" className="flex shrink-0 items-center gap-2 border-b border-amber-200 bg-amber-50 px-5 py-2 text-xs text-amber-900 dark:border-amber-400/20 dark:bg-amber-400/10 dark:text-amber-200">
+            <LockKeyhole size={14} aria-hidden />
+            Votre administrateur a bloqué la génération de vidéo.
+          </div>
         )}
 
         {error && (
@@ -1043,6 +1102,7 @@ function Studio({
                   onChange={changeGraph}
                   onRun={run}
                   blockedReason={supervising ? 'Les générations se lancent depuis le compte de l’élève.' : undefined}
+                  videoBlockedReason={supervising ? undefined : videoBlockedReason}
                   media={allMedia}
                   onUploadMedia={
                     supervising

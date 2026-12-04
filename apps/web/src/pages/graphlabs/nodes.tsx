@@ -1,9 +1,10 @@
-import { useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { AlertCircle, ChevronLeft, ChevronRight, Film, Image as ImageIcon, ImagePlus, Inbox, Loader2, Play, Settings, SlidersHorizontal, Type, Upload, Wand2, X } from 'lucide-react'
 import { KieModelBrowser, MODEL_OPTION_LABELS } from './KieModelBrowser'
 import { OutputMedia } from './OutputMedia'
 import { mediaUrl, type CatalogModel, type Media } from '../../api/studio'
 import type { VRLDocument } from '../../vrl/core'
+import { BlockedControl } from './BlockedControl'
 import {
   clampNodeWidth,
   isWide,
@@ -16,6 +17,7 @@ import {
   generationsOf,
   inputPorts,
   outputItems,
+  isVideoGenerationNode,
   mediaForInput,
   outputPorts,
   promptFor,
@@ -48,6 +50,7 @@ interface NodeCardProps {
   onOpenSettings?: () => void
   /** Shown instead of the run button when generation is not possible (e.g. demo). */
   blockedReason?: string
+  videoBlockedReason?: string
   /** The user's library (absent in the demo). */
   media?: Media[]
   /** Uploads a file to the current project and returns the new media. */
@@ -367,9 +370,14 @@ function GenerateBody({
   onRun,
   onOpenSettings,
   blockedReason,
+  videoBlockedReason,
 }: NodeCardProps & { node: Extract<GraphNode, { type: 'generate' }> }) {
   const models = catalog.filter((m) => m.kind === node.data.kind)
   const [browse, setBrowse] = useState(false)
+  const restriction = isVideoGenerationNode(node, catalog) ? videoBlockedReason : undefined
+  useEffect(() => {
+    if (restriction) setBrowse(false)
+  }, [restriction])
   const model = catalog.find((m) => m.id === node.data.model)
   const running = node.data.status === 'running' || node.data.status === 'queued'
   const prompt = promptFor(graph, node.id)
@@ -388,8 +396,9 @@ function GenerateBody({
     const inputs = max === 0 ? 'Entrée texte seule.' : `Images en entrée : ${min === max ? max : `${min} à ${max}`}.`
     return `${item.description} ${inputs}`
   }
-  const blocker = blockedReason
-    ? blockedReason
+  const reason = restriction ?? blockedReason
+  const blocker = reason
+    ? reason
     : !model
     ? 'Choisissez un modèle.'
     : !model.available
@@ -417,7 +426,7 @@ function GenerateBody({
           type="button"
           aria-haspopup="dialog"
           title={model && modelTip(model)}
-          disabled={running}
+          disabled={running || Boolean(restriction)}
           onPointerDown={stop}
           onClick={() => setBrowse(true)}
           className={`${fieldClass} min-w-0 flex-1 flex items-center justify-between gap-1.5 text-left disabled:opacity-60`}
@@ -425,7 +434,7 @@ function GenerateBody({
           <span className="truncate">{model?.label ?? 'Choisir un modèle…'}</span>
           <SlidersHorizontal size={13} className="shrink-0" />
         </button>
-        {browse && (
+        {browse && !restriction && (
           <KieModelBrowser models={models} selectedId={node.data.model}
             initialTask={node.data.kind === 'upscale' ? 'Image Upscale' : ''}
             onClose={() => setBrowse(false)} onSelect={(id) => {
@@ -438,9 +447,10 @@ function GenerateBody({
             type="button"
             onPointerDown={stop}
             onClick={onOpenSettings}
+            disabled={Boolean(restriction)}
             title="Modèles par défaut"
             aria-label="Paramètres des modèles par défaut"
-            className="shrink-0 rounded-lg p-2 text-stone-500 hover:bg-stone-200/60 dark:hover:bg-white/10"
+            className="shrink-0 rounded-lg p-2 text-stone-500 hover:bg-stone-200/60 dark:hover:bg-white/10 disabled:opacity-50"
           >
             <Settings size={13} />
           </button>
@@ -448,7 +458,7 @@ function GenerateBody({
       </div>
 
       {referenceVariant && (
-        <button type="button" onPointerDown={stop} onClick={() => setModel(referenceVariant.id)} disabled={running}
+        <button type="button" onPointerDown={stop} onClick={() => setModel(referenceVariant.id)} disabled={running || Boolean(restriction)}
           className="self-start text-left text-[11px] font-medium text-violet-700 underline dark:text-violet-300 disabled:opacity-50">
           Passer au mode avec image de référence
         </button>
@@ -483,7 +493,7 @@ function GenerateBody({
                 type="button"
                 onPointerDown={stop}
                 onClick={() => onAddMediaReference(port.id)}
-                disabled={running}
+                disabled={running || Boolean(restriction)}
                 className="inline-flex items-center gap-1.5 rounded-lg border border-stone-200 px-2 py-1.5 text-left text-[11px] font-medium hover:bg-stone-50 disabled:opacity-50 dark:border-white/10 dark:hover:bg-white/5"
               >
                 {kind === 'video' ? <Film size={13} /> : <ImagePlus size={13} />}
@@ -509,6 +519,7 @@ function GenerateBody({
               {MODEL_OPTION_LABELS[opt.name] ?? opt.name}
               {opt.values ? (
                 <select
+                  disabled={Boolean(restriction)}
                   value={node.data.options[opt.name] || opt.default || ''}
                   onPointerDown={stop}
                   onChange={(e) =>
@@ -528,6 +539,7 @@ function GenerateBody({
               ) : (
                 <input
                   type="url"
+                  disabled={Boolean(restriction)}
                   value={node.data.options[opt.name] ?? ''}
                   placeholder="https://… (URL publique)"
                   onPointerDown={stop}
@@ -558,18 +570,20 @@ function GenerateBody({
 
       <div className="flex items-center justify-between gap-2">
         <span className="text-[10px] text-stone-400 leading-snug">
-          {running ? 'Génération en cours… (peut prendre plusieurs minutes)' : (blocker ?? model?.description)}
+          {restriction ?? (running ? 'Génération en cours… (peut prendre plusieurs minutes)' : (blocker ?? model?.description))}
         </span>
-        <button
-          type="button"
-          onPointerDown={stop}
-          onClick={onRun}
-          disabled={Boolean(blocker) || running}
-          className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#C8B5F5]/35 dark:bg-[#C8B5F5]/25 border border-[#C8B5F5] text-stone-900 dark:text-white text-[11px] font-semibold hover:bg-[#C8B5F5]/55 transition-colors disabled:opacity-45 disabled:cursor-not-allowed"
-        >
-          {running ? <Loader2 size={12} className="animate-spin" /> : <Play size={12} />}
-          Générer
-        </button>
+        <BlockedControl reason={restriction}>
+          <button
+            type="button"
+            onPointerDown={stop}
+            onClick={onRun}
+            disabled={Boolean(blocker) || running}
+            className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#C8B5F5]/35 dark:bg-[#C8B5F5]/25 border border-[#C8B5F5] text-stone-900 dark:text-white text-[11px] font-semibold hover:bg-[#C8B5F5]/55 transition-colors disabled:opacity-45 disabled:cursor-not-allowed"
+          >
+            {running ? <Loader2 size={12} className="animate-spin" /> : <Play size={12} />}
+            Générer
+          </button>
+        </BlockedControl>
       </div>
     </div>
   )

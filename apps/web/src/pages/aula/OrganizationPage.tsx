@@ -16,7 +16,7 @@ import {
   type OrgRole,
 } from '../../api/education'
 import { Members } from './Members'
-import { Badge, Button, Card, Empty, ErrorNote, Field, Loading, Modal, ROLE_LABELS, SectionTitle, useAction, useLoad } from './ui'
+import { Badge, Button, Card, Empty, ErrorNote, Field, Loading, Modal, ROLE_LABELS, SectionTitle, VideoGenerationSetting, useAction, useLoad } from './ui'
 
 const ORG_ROLES: OrgRole[] = ['owner', 'admin', 'teacher', 'student']
 
@@ -47,9 +47,17 @@ export function OrganizationPage() {
   const [renameOpen, setRenameOpen] = useState(false)
   const [name, setName] = useState('')
   const [joinCode, setJoinCode] = useState('')
+  const [videoBlocked, setVideoBlocked] = useState(false)
   const rename = useAction()
   const onRename = async () => {
-    if (await rename.run(async () => org.setData(await updateOrganization(id, { name: name.trim(), joinCode: joinCode.trim() || null })))) setRenameOpen(false)
+    if (!isManager && videoBlocked === org.data?.videoGenerationBlocked) {
+      setRenameOpen(false)
+      return
+    }
+    if (await rename.run(async () => org.setData(await updateOrganization(id, {
+      ...(isManager ? { name: name.trim(), joinCode: joinCode.trim() || null } : {}),
+      videoGenerationBlocked: videoBlocked === org.data?.videoGenerationBlocked ? undefined : videoBlocked,
+    })))) setRenameOpen(false)
   }
 
   const [studentId, setStudentId] = useState('')
@@ -87,11 +95,12 @@ export function OrganizationPage() {
             </div>
           </div>
           <div className="flex gap-2">
-            {isManager && (
+            {(isManager || role === 'teacher') && (
               <Button
                 onClick={() => {
                   setName(o.name)
                   setJoinCode(o.joinCode ?? '')
+                  setVideoBlocked(o.videoGenerationBlocked)
                   setRenameOpen(true)
                 }}
               >
@@ -242,9 +251,12 @@ export function OrganizationPage() {
         pending={rename.pending}
         error={rename.error}
       >
-        <Field label="Nom" value={name} onChange={setName} required maxLength={120} autoFocus />
-        <Field label="Code d’inscription des élèves" value={joinCode} onChange={(value) => setJoinCode(value.toUpperCase())} maxLength={32} />
-        <p className="text-xs text-stone-500">Effacez le code pour désactiver les nouvelles adhésions par invitation.</p>
+        {isManager && <>
+          <Field label="Nom" value={name} onChange={setName} required maxLength={120} autoFocus />
+          <Field label="Code d’inscription des élèves" value={joinCode} onChange={(value) => setJoinCode(value.toUpperCase())} maxLength={32} />
+          <p className="text-xs text-stone-500">Effacez le code pour désactiver les nouvelles adhésions par invitation.</p>
+        </>}
+        <VideoGenerationSetting blocked={videoBlocked} onChange={setVideoBlocked} />
       </Modal>
     </div>
   )

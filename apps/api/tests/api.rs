@@ -703,6 +703,184 @@ async fn generation_flow_stores_results_as_media(db: PgPool) {
 // --- Education ---------------------------------------------------------------
 
 #[sqlx::test]
+async fn aula_video_settings_block_student_jobs_regardless_of_billing(db: PgPool) {
+    let fake = FakeProvider::new();
+    let app = spawn_app(db, Some(fake.clone()), |_| {}).await;
+    let owner = app.signup("owner@school.edu").await;
+    let teacher = app.signup("teacher@school.edu").await;
+    let student = app.signup("student@school.edu").await;
+
+    let organization = app
+        .post(
+            "/api/v1/organizations",
+            &owner,
+            json!({"name": "Epitaph School"}),
+        )
+        .await;
+    assert_eq!(organization.status, StatusCode::CREATED);
+    assert_eq!(organization.json()["videoGenerationBlocked"], false);
+    let org_path = format!("/api/v1/organizations/{}", id(&organization.json()));
+    assert_eq!(
+        app.post(
+            &format!("{org_path}/members"),
+            &owner,
+            json!({"email": "teacher@school.edu", "role": "teacher"}),
+        )
+        .await
+        .status,
+        StatusCode::CREATED
+    );
+    let classroom = app
+        .post(
+            &format!("{org_path}/classes"),
+            &teacher,
+            json!({"name": "Design"}),
+        )
+        .await;
+    assert_eq!(classroom.status, StatusCode::CREATED);
+    assert_eq!(classroom.json()["videoGenerationBlocked"], false);
+    let class_path = format!("/api/v1/classes/{}", id(&classroom.json()));
+    let joined = app
+        .post(
+            "/api/v1/classes/join",
+            &student,
+            json!({"joinCode": classroom.json()["joinCode"]}),
+        )
+        .await;
+    assert_eq!(joined.status, StatusCode::OK);
+
+    for path in [&class_path, &org_path] {
+        let forbidden = app
+            .call(
+                Method::PATCH,
+                path,
+                Some(&student),
+                Some(json!({
+                    "videoGenerationBlocked": true,
+                })),
+            )
+            .await;
+        assert_eq!(forbidden.status, StatusCode::FORBIDDEN);
+    }
+    let teacher_rename = app
+        .call(
+            Method::PATCH,
+            &org_path,
+            Some(&teacher),
+            Some(json!({
+                "videoGenerationBlocked": true, "name": "Unapproved rename",
+            })),
+        )
+        .await;
+    assert_eq!(teacher_rename.status, StatusCode::FORBIDDEN);
+    for path in [&class_path, &org_path] {
+        let blocked = app
+            .call(
+                Method::PATCH,
+                path,
+                Some(&teacher),
+                Some(json!({
+                    "videoGenerationBlocked": true,
+                })),
+            )
+            .await;
+        assert_eq!(blocked.status, StatusCode::OK, "{:?}", blocked.json());
+        assert_eq!(blocked.json()["videoGenerationBlocked"], true);
+    }
+
+    let permissions_path = "/api/v1/generations/permissions";
+    assert_eq!(
+        app.get(permissions_path, &student).await.json()["videoGenerationBlocked"],
+        true
+    );
+    assert_eq!(
+        app.get(permissions_path, &teacher).await.json()["videoGenerationBlocked"],
+        false
+    );
+    assert_eq!(
+        app.get(permissions_path, &owner).await.json()["videoGenerationBlocked"],
+        false
+    );
+    let project = app.project(&student, "Personal project").await;
+    let key = app
+        .put_json(
+            "/api/v1/billing/keys/me",
+            &student,
+            json!({"apiKey": "kie-student-key"}),
+        )
+        .await;
+    assert_eq!(key.status, StatusCode::OK);
+
+    for path in [&class_path, &org_path] {
+        let denied = app.post("/api/v1/generations", &student, json!({
+            "model": "veo3-fast", "prompt": "waves", "projectId": project, "billing": {"scope": "user"},
+        })).await;
+        assert_eq!(denied.status, StatusCode::FORBIDDEN);
+        assert_eq!(denied.json()["error"]["code"], "video_generation_blocked");
+
+        let enabled = app
+            .call(
+                Method::PATCH,
+                path,
+                Some(&teacher),
+                Some(json!({
+                    "videoGenerationBlocked": false,
+                })),
+            )
+            .await;
+        assert_eq!(enabled.status, StatusCode::OK);
+        assert_eq!(enabled.json()["videoGenerationBlocked"], false);
+    }
+    assert!(fake.submitted.lock().unwrap().is_empty());
+    assert_eq!(
+        app.get(permissions_path, &student).await.json()["videoGenerationBlocked"],
+        false
+    );
+
+    let class_blocked = app
+        .call(
+            Method::PATCH,
+            &class_path,
+            Some(&owner),
+            Some(json!({
+                "videoGenerationBlocked": true,
+            })),
+        )
+        .await;
+    assert_eq!(class_blocked.status, StatusCode::OK);
+    let denied_motion = app
+        .post(
+            "/api/v1/generations",
+            &student,
+            json!({
+                "model": "kling-2.6/motion-control", "projectId": project,
+            }),
+        )
+        .await;
+    assert_eq!(denied_motion.status, StatusCode::FORBIDDEN);
+    let image = app
+        .generate(&student, &project, json!({"scope": "user"}))
+        .await;
+    assert_eq!(image.status, StatusCode::ACCEPTED, "{:?}", image.json());
+
+    let enabled = app
+        .call(
+            Method::PATCH,
+            &class_path,
+            Some(&owner),
+            Some(json!({
+                "videoGenerationBlocked": false,
+            })),
+        )
+        .await;
+    assert_eq!(enabled.status, StatusCode::OK);
+    let video = app.post("/api/v1/generations", &student, json!({
+        "model": "veo3-fast", "prompt": "waves", "projectId": project, "billing": {"scope": "user"},
+    })).await;
+    assert_eq!(video.status, StatusCode::ACCEPTED, "{:?}", video.json());
+}
+
+#[sqlx::test]
 async fn classroom_flow(db: PgPool) {
     let app = spawn_app(db, None, |_| {}).await;
     let teacher = app.signup("teacher@school.edu").await;

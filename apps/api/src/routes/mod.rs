@@ -100,6 +100,7 @@ pub fn router(state: AppState) -> Router {
             "/generations",
             get(generations::list).post(generations::create),
         )
+        .route("/generations/permissions", get(generations::permissions))
         .route("/generations/{id}", get(generations::get))
         // Provider keys (bring your own KIE key) and budgets
         .route("/billing/sources", get(billing::sources))

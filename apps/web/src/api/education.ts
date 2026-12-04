@@ -16,6 +16,7 @@ export interface Organization {
   myRole: OrgRole
   memberCount: number
   classCount: number
+  videoGenerationBlocked: boolean
   createdAt: string
 }
 
@@ -38,6 +39,7 @@ export interface Classroom {
   myRole: ClassRole
   studentCount: number
   archived: boolean
+  videoGenerationBlocked: boolean
   createdAt: string
 }
 
@@ -84,7 +86,7 @@ export const listOrganizations = () => apiRequest<Organization[]>('/organization
 export const getOrganization = (id: string) => apiRequest<Organization>(`/organizations/${id}`)
 export const createOrganization = (name: string, joinCode?: string) =>
   apiRequest<Organization>('/organizations', json('POST', { name, joinCode }))
-export const updateOrganization = (id: string, patch: { name?: string; joinCode?: string | null }) =>
+export const updateOrganization = (id: string, patch: { name?: string; joinCode?: string | null; videoGenerationBlocked?: boolean }) =>
   apiRequest<Organization>(`/organizations/${id}`, json('PATCH', patch))
 export const joinOrganization = (joinCode: string) =>
   apiRequest<Organization>('/organizations/join', json('POST', { joinCode }))
@@ -103,7 +105,7 @@ export const listClasses = (organizationId?: string) =>
 export const getClass = (id: string) => apiRequest<Classroom>(`/classes/${id}`)
 export const createClass = (organizationId: string, name: string, description = '', joinCode?: string) =>
   apiRequest<Classroom>(`/organizations/${organizationId}/classes`, json('POST', { name, description, joinCode }))
-export const updateClass = (id: string, patch: { name?: string; description?: string; archived?: boolean; joinCode?: string }) =>
+export const updateClass = (id: string, patch: { name?: string; description?: string; archived?: boolean; joinCode?: string; videoGenerationBlocked?: boolean }) =>
   apiRequest<Classroom>(`/classes/${id}`, json('PATCH', patch))
 export const deleteClass = (id: string) => apiRequest<void>(`/classes/${id}`, { method: 'DELETE' })
 export const joinClass = (joinCode: string) => apiRequest<Classroom>('/classes/join', json('POST', { joinCode }))

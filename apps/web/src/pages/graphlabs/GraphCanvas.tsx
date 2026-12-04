@@ -49,6 +49,7 @@ interface GraphCanvasProps {
   onRun: (nodeId: string) => void
   /** Disables generation with this explanation (demo). */
   blockedReason?: string
+  videoBlockedReason?: string
   /** The user's media and an upload handler for media nodes. */
   media?: Media[]
   onUploadMedia?: (file: File) => Promise<Media | null>
@@ -92,6 +93,7 @@ export function GraphCanvas({
   onChange,
   onRun,
   blockedReason,
+  videoBlockedReason,
   media,
   onUploadMedia,
   account,
@@ -300,6 +302,7 @@ export function GraphCanvas({
   // --- Adding nodes -------------------------------------------------------------
 
   function addNode(key: AddableKey) {
+    if (key === 'video' && videoBlockedReason) return
     const g = graphRef.current
     const rect = containerRef.current?.getBoundingClientRect()
     const center = rect ? toGraph(rect.left + rect.width / 2, rect.top + rect.height / 2) : { x: 200, y: 200 }
@@ -344,7 +347,7 @@ export function GraphCanvas({
 
   /** Creates the chosen node at the drop point and wires it to the dragged port. */
   function addConnected(key: AddableKey) {
-    if (!connectMenu) return
+    if (!connectMenu || (key === 'video' && videoBlockedReason)) return
     const g = graphRef.current
     const { grab, at } = connectMenu
     // New node beside the drop point: its input on the left when we drag
@@ -698,6 +701,7 @@ export function GraphCanvas({
             onRun={() => onRun(node.id)}
             onOpenSettings={onOpenSettings}
             blockedReason={blockedReason}
+            videoBlockedReason={videoBlockedReason}
             media={media}
             onUploadMedia={onUploadMedia}
             account={account}
@@ -764,13 +768,17 @@ export function GraphCanvas({
           {compatibleNodes.map((key) => {
             const item = ADDABLE.find((a) => a.key === key)!
             const Icon = item.icon
+            const reason = key === 'video' ? videoBlockedReason : undefined
             return (
               <button
                 key={key}
                 role="menuitem"
                 type="button"
+                aria-disabled={Boolean(reason)}
+                aria-description={reason}
+                title={reason}
                 onClick={() => addConnected(key)}
-                className="flex w-full items-start gap-2.5 px-2.5 py-2 rounded-xl text-left hover:bg-stone-100 dark:hover:bg-white/10"
+                className="flex w-full items-start gap-2.5 px-2.5 py-2 rounded-xl text-left hover:bg-stone-100 dark:hover:bg-white/10 aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
               >
                 <span className="w-7 h-7 rounded-lg bg-stone-100 dark:bg-white/10 flex items-center justify-center shrink-0">
                   <Icon size={14} className="text-stone-600 dark:text-stone-300" />
@@ -820,8 +828,11 @@ export function GraphCanvas({
                   key={key}
                   role="menuitem"
                   type="button"
+                  aria-disabled={key === 'video' && Boolean(videoBlockedReason)}
+                  aria-description={key === 'video' ? videoBlockedReason : undefined}
+                  title={key === 'video' ? videoBlockedReason : undefined}
                   onClick={() => addNode(key)}
-                  className="flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-medium text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-white/10 text-left"
+                  className="flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-medium text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-white/10 text-left aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
                 >
                   <Icon size={14} className="text-stone-500" />
                   {label}

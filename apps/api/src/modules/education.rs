@@ -32,6 +32,7 @@ pub struct Organization {
     pub join_code: Option<String>,
     pub member_count: i64,
     pub class_count: i64,
+    pub video_generation_blocked: bool,
     pub created_at: DateTime<Utc>,
 }
 
@@ -49,7 +50,7 @@ const ORG_SELECT: &str = "SELECT o.id, o.name, om.role AS my_role,
         CASE WHEN om.role IN ('owner', 'admin') THEN o.join_code END AS join_code,
         (SELECT COUNT(*) FROM organization_members x WHERE x.organization_id = o.id) AS member_count,
         (SELECT COUNT(*) FROM classes c WHERE c.organization_id = o.id) AS class_count,
-        o.created_at
+        o.video_generation_blocked, o.created_at
     FROM organizations o
     JOIN organization_members om ON om.organization_id = o.id";
 
@@ -107,15 +108,19 @@ pub async fn update_org(
     id: Uuid,
     name: Option<&str>,
     code: Option<Option<&str>>,
+    video_generation_blocked: Option<bool>,
 ) -> AppResult<()> {
     sqlx::query(
         "UPDATE organizations SET name = COALESCE($2, name),
-        join_code = CASE WHEN $3 THEN $4 ELSE join_code END, updated_at = now() WHERE id = $1",
+        join_code = CASE WHEN $3 THEN $4 ELSE join_code END,
+        video_generation_blocked = COALESCE($5, video_generation_blocked), updated_at = now()
+        WHERE id = $1",
     )
     .bind(id)
     .bind(name)
     .bind(code.is_some())
     .bind(code.flatten())
+    .bind(video_generation_blocked)
     .execute(db)
     .await
     .map_err(join_code_conflict)?;
@@ -260,6 +265,7 @@ pub struct Class {
     pub my_role: String,
     pub student_count: i64,
     pub archived: bool,
+    pub video_generation_blocked: bool,
     pub created_at: DateTime<Utc>,
 }
 
@@ -273,7 +279,7 @@ fn class_select(user_param: u8) -> String {
             CASE WHEN {EFFECTIVE_ROLE} = 'teacher' THEN c.join_code END AS join_code,
             {EFFECTIVE_ROLE} AS my_role,
             (SELECT COUNT(*) FROM class_members s WHERE s.class_id = c.id AND s.role = 'student') AS student_count,
-            c.archived, c.created_at
+            c.archived, c.video_generation_blocked, c.created_at
         FROM classes c
         JOIN organizations o ON o.id = c.organization_id
         LEFT JOIN class_members cm ON cm.class_id = c.id AND cm.user_id = ${user_param}
@@ -376,6 +382,25 @@ pub async fn require_class_member(db: &PgPool, class: Uuid, user: Uuid) -> AppRe
     class_role(db, class, user).await?.ok_or(AppError::NotFound)
 }
 
+/// An Aula restriction follows the student across their GraphLabs projects.
+pub async fn video_generation_blocked(db: &PgPool, user: Uuid) -> AppResult<bool> {
+    Ok(sqlx::query_scalar(&format!(
+        "SELECT EXISTS (
+            SELECT 1 FROM organization_members om
+            JOIN organizations o ON o.id = om.organization_id
+            WHERE om.user_id = $1 AND om.role = 'student' AND o.video_generation_blocked
+        ) OR EXISTS (
+            SELECT 1 FROM class_members cm
+            JOIN classes c ON c.id = cm.class_id
+            LEFT JOIN organization_members om ON om.organization_id = c.organization_id AND om.user_id = $1
+            WHERE cm.user_id = $1 AND {EFFECTIVE_ROLE} = 'student' AND c.video_generation_blocked
+        )"
+    ))
+    .bind(user)
+    .fetch_one(db)
+    .await?)
+}
+
 pub async fn update_class(
     db: &PgPool,
     id: Uuid,
@@ -383,10 +408,12 @@ pub async fn update_class(
     description: Option<&str>,
     archived: Option<bool>,
     code: Option<&str>,
+    video_generation_blocked: Option<bool>,
 ) -> AppResult<()> {
     sqlx::query(
         "UPDATE classes SET name = COALESCE($2, name), description = COALESCE($3, description),
-            archived = COALESCE($4, archived), join_code = COALESCE($5, join_code), updated_at = now()
+            archived = COALESCE($4, archived), join_code = COALESCE($5, join_code),
+            video_generation_blocked = COALESCE($6, video_generation_blocked), updated_at = now()
          WHERE id = $1",
     )
     .bind(id)
@@ -394,6 +421,7 @@ pub async fn update_class(
     .bind(description)
     .bind(archived)
     .bind(code)
+    .bind(video_generation_blocked)
     .execute(db)
     .await
     .map_err(join_code_conflict)?;

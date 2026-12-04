@@ -188,6 +188,24 @@ export function Field({
   )
 }
 
+export function VideoGenerationSetting({ blocked, onChange }: { blocked: boolean; onChange: (blocked: boolean) => void }) {
+  return (
+    <label className="flex items-start gap-3 rounded-xl border border-stone-200 p-3 dark:border-white/15">
+      <input
+        type="checkbox"
+        role="switch"
+        checked={blocked}
+        onChange={(event) => onChange(event.target.checked)}
+        className="mt-1 accent-stone-900 dark:accent-[#F5E5AD]"
+      />
+      <span className="flex flex-col gap-1">
+        <span className="text-sm font-medium">Bloquer la génération vidéo</span>
+        <span className="text-xs text-stone-500">S’applique aux élèves dans leur espace GraphLabs.</span>
+      </span>
+    </label>
+  )
+}
+
 export function Select<T extends string>({
   label,
   value,

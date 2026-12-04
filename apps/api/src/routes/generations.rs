@@ -13,7 +13,7 @@ use crate::{
     extract::{Json, Path},
     modules::{
         billing::{self, Scope, ScopeKind},
-        catalog, generations, media, media_links, projects, validation,
+        catalog, education, generations, media, media_links, projects, validation,
     },
     state::AppState,
 };
@@ -52,6 +52,21 @@ pub struct JobView {
     outputs: Vec<media::Media>,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GenerationPermissions {
+    video_generation_blocked: bool,
+}
+
+pub async fn permissions(
+    State(state): State<AppState>,
+    auth: AuthUser,
+) -> AppResult<Json<GenerationPermissions>> {
+    Ok(Json(GenerationPermissions {
+        video_generation_blocked: education::video_generation_blocked(&state.db, auth.id).await?,
+    }))
+}
+
 /// `POST /api/v1/generations` — submits to the provider and returns
 /// `202` with a `running` job. Poll `GET /generations/{id}` until
 /// `succeeded` (outputs are then in the project's media) or `failed`.
@@ -62,6 +77,9 @@ pub async fn create(
 ) -> AppResult<(StatusCode, Json<JobView>)> {
     let model = catalog::find(&body.model)
         .ok_or_else(|| AppError::Validation(format!("unknown model '{}'", body.model)))?;
+    if model.kind == "video" && education::video_generation_blocked(&state.db, auth.id).await? {
+        return Err(AppError::VideoGenerationBlocked);
+    }
     let prompt = validation::text(
         "prompt",
         &body.prompt,
