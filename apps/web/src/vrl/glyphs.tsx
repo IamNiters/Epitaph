@@ -1,6 +1,6 @@
 import {
   CircleX, Contrast, Copy, Crop, Droplet, Expand, Focus, Lock, Move, Paintbrush,
-  RotateCw, Scan, Sun, Thermometer, type LucideIcon,
+  RotateCw, Scan, Sun, Thermometer, WandSparkles, type LucideIcon,
 } from 'lucide-react'
 import type { Operation } from './core'
 
@@ -11,7 +11,7 @@ const glyphs: Record<Operation, [LucideIcon, string?]> = {
   warm: [Thermometer, '↑'], cool: [Thermometer, '↓'],
   sharpen: [Focus, '+'], soften: [Scan, '−'],
   remove: [CircleX], clone: [Copy], move: [Move], crop: [Crop], extend: [Expand],
-  rotate: [RotateCw], recolor: [Paintbrush], preserve: [Lock],
+  rotate: [RotateCw], recolor: [Paintbrush], create: [WandSparkles], preserve: [Lock],
 }
 
 export function Glyph({ op, size = 20 }: { op: Operation; size?: number }) {

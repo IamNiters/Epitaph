@@ -590,6 +590,7 @@ function Studio({
         current !== null &&
         next.nodes === current.nodes &&
         next.edges === current.edges &&
+        next.dormantEdges === current.dormantEdges &&
         next.nodeCounters === current.nodeCounters
       if (watchOnly && !viewportOnly) {
         // Watchers do not edit: ignore it.

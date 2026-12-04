@@ -6,11 +6,13 @@ export type Region =
   | { kind: 'mask'; assetId: string }
 
 type NumberField = { type: 'number'; min: number; max: number; initial: number; label: string; step: number }
-type Field = NumberField | { type: 'point' | 'color' | 'fill' }
+type TextField = { type: 'text'; label: string; maxLength: number; placeholder: string }
+type Field = NumberField | TextField | { type: 'point' | 'color' | 'fill' }
 const number = (label: string, min: number, max: number, initial: number, step = 1): NumberField =>
   ({ type: 'number', label, min, max, initial, step })
 const amount = { amount: number('Intensité', 0, 100, 20) }
 const fraction = (label: string) => number(label, 0, 1, 0, 0.01)
+export const MAX_PROMPT = 500
 
 export const operations = {
   dodge: { fr: 'Éclaircir', en: 'Dodge', group: 'Tonalité', region: 'any', fields: { ev: number('Exposition (EV)', 0, 3, 0.5, 0.05) } },
@@ -30,6 +32,9 @@ export const operations = {
   extend: { fr: 'Étendre', en: 'Extend', group: 'Retouche générative', region: 'global', fields: { left: fraction('Gauche'), right: fraction('Droite'), top: fraction('Haut'), bottom: fraction('Bas') } },
   rotate: { fr: 'Pivoter', en: 'Rotate', group: 'Composition', region: 'global', fields: { degrees: number('Angle (°)', -180, 180, 15) } },
   recolor: { fr: 'Recolorer', en: 'Recolor', group: 'Couleur', region: 'any', fields: { color: { type: 'color' }, amount: number('Intensité', 0, 100, 100) } },
+  create: { fr: 'Générer ici', en: 'Generate', group: 'Créatif', region: 'any', fields: {
+    prompt: { type: 'text', label: 'Ce qu’il faut créer', maxLength: MAX_PROMPT, placeholder: 'Ex. : une montre dorée au poignet' },
+  } },
   preserve: { fr: 'Préserver', en: 'Preserve', group: 'Protection', region: 'any', fields: {} },
 } as const satisfies Record<string, { fr: string; en: string; group: string; region: string; fields: Record<string, Field> }>
 
@@ -105,7 +110,7 @@ export function anchorOffset(a: Extract<Annotation, { op: 'clone' | 'move' }>) {
 export function createAnnotation(op: Operation, region: Region, order: number): Annotation {
   const params = Object.fromEntries(Object.entries(fieldsFor(op)).map(([key, field]) => [
     key, field.type === 'number' ? field.initial : field.type === 'color' ? '#4477AA'
-      : field.type === 'fill' ? 'content_aware' : center(region),
+      : field.type === 'fill' ? 'content_aware' : field.type === 'text' ? '' : center(region),
   ]))
   return { id: crypto.randomUUID(), op, region, params, order, enabled: true, feather: 0 } as Annotation
 }
@@ -155,6 +160,7 @@ export function validateDocument(input: unknown): string[] {
         case 'point': return !point(value)
         case 'color': return typeof value !== 'string' || !/^#[0-9a-f]{6}$/i.test(value)
         case 'fill': return value !== 'content_aware'
+        case 'text': return typeof value !== 'string' || value.length > field.maxLength
       }
     })) {
       errors.push(prefix + 'paramètres invalides.')

@@ -13,21 +13,24 @@ import {
   Type,
   Wand2,
 } from 'lucide-react'
-import type { CatalogModel, Media } from '../../api/studio'
+import { fetchGeneration, type CatalogModel, type Media } from '../../api/studio'
 import {
   NODE_WIDTH,
   PORT_COLORS,
   bezier,
   canConnect,
+  carryOptions,
   connect,
   defaultModel,
   defaultOptions,
+  generationsOf,
   inputPorts,
   nextLabel,
   nodeWidth,
   outputPorts,
   portPosition,
-  pruneEdges,
+  reconcileEdges,
+  referenceVariantOf,
   removeNode,
   uid,
   type Graph,
@@ -84,6 +87,9 @@ function inputCapacity(graph: Graph, catalog: CatalogModel[], nodeId: string, ha
 
 const MIN_ZOOM = 0.35
 const MAX_ZOOM = 1.8
+
+/** Dashed wires kept from before a model change. */
+const DORMANT_COLOR = '#E8A15A'
 
 export function GraphCanvas({
   graph,
@@ -428,6 +434,21 @@ export function GraphCanvas({
     return [node, nodeCounters]
   }
 
+  /** Model and options of the generation that produced `mediaId`: its node in this workflow, else its job. */
+  async function sourceGeneration(g: Graph, mediaId: string): Promise<{ model: string; options: Record<string, string> } | null> {
+    const node = g.nodes.find((n) => n.type === 'generate' &&
+      generationsOf(n.data).some((gen) => gen.outputs.some((o) => o.id === mediaId)))
+    if (node?.type === 'generate') return { model: node.data.model, options: node.data.options }
+    const jobId = media?.find((m) => m.id === mediaId)?.generationJobId
+    if (!jobId) return null
+    try {
+      const job = await fetchGeneration(jobId)
+      return { model: job.model, options: job.options }
+    } catch {
+      return null
+    }
+  }
+
   /**
    * VRL → generation: next to a Sorties node, adds the original image, the
    * image with numbered marks, a TEXT node describing the instructions and an
@@ -442,11 +463,19 @@ export function GraphCanvas({
     const x0 = anchor ? anchor.position.x + nodeWidth(anchor) + 140 : 0
     const y0 = anchor?.position.y ?? 0
 
-    // An image model that takes both references, ideally the preferred one.
+    // The model and settings that made the source image, in their variant
+    // that takes reference images; otherwise an image model taking both
+    // references, ideally the preferred one.
+    const origin = await sourceGeneration(g, sourceId)
+    const takesRefs = (m?: CatalogModel) => Boolean(m?.available && m.kind === 'image' && (m.imageInputs?.max ?? 0) >= 1 && !m.frameInputs)
+    const originModel = catalog.find((m) => m.id === origin?.model)
+    const fromOrigin = takesRefs(originModel) ? originModel : referenceVariantOf(originModel, catalog)
     const preferred = catalog.find((m) => m.id === preferredModels?.image && m.kind === 'image')
-    const twoRefs = (m?: CatalogModel) => Boolean(m?.available && (m.imageInputs?.max ?? 0) >= 2 && !m.frameInputs)
-    const model = twoRefs(preferred) ? preferred : catalog.find((m) => m.kind === 'image' && twoRefs(m)) ??
-      catalog.find((m) => m.kind === 'image' && m.available && (m.imageInputs?.max ?? 0) >= 1) ?? preferred
+    const twoRefs = (m?: CatalogModel) => takesRefs(m) && (m?.imageInputs?.max ?? 0) >= 2
+    const model = (takesRefs(fromOrigin) ? fromOrigin : undefined) ??
+      (twoRefs(preferred) ? preferred : catalog.find((m) => m.kind === 'image' && twoRefs(m))) ??
+      catalog.find((m) => takesRefs(m)) ?? preferred
+    const options = model && model === fromOrigin ? carryOptions(model, origin?.options ?? {}) : defaultOptions(model)
     const withMarks = (model?.imageInputs?.max ?? 0) >= 2
 
     const add = (key: AddableKey, position: Point, patch: (n: GraphNode) => GraphNode = (n) => n) => {
@@ -464,7 +493,7 @@ export function GraphCanvas({
     const text = add('prompt', { x: x0, y: y0 + (withMarks ? 600 : 300) }, (n) =>
       n.type === 'prompt' ? { ...n, data: { text: vrlPrompt(doc, withMarks) } } : n)
     const gen = add('image', { x: x0 + NODE_WIDTH + 140, y: y0 + 120 }, (n) =>
-      n.type === 'generate' && model ? { ...n, data: { ...n.data, model: model.id, options: defaultOptions(model) } } : n)
+      n.type === 'generate' && model ? { ...n, data: { ...n.data, model: model.id, options } } : n)
     const out = add('output', { x: x0 + 2 * (NODE_WIDTH + 140), y: y0 + 120 })
 
     const ports = inputPorts(gen, catalog)
@@ -518,6 +547,21 @@ export function GraphCanvas({
         flowing: running || targetRunning,
       },
     ]
+  })
+
+  // Wires kept from before a model change: dashed, in their own color, to
+  // where the node's ports were (below its inputs when the port is gone).
+  const dormantWires = (graph.dormantEdges ?? []).flatMap((edge) => {
+    const s = nodeById.get(edge.source)
+    const t = nodeById.get(edge.target)
+    if (!s || !t) return []
+    const outs = outputPorts(s)
+    const ins = inputPorts(t, catalog)
+    const oi = Math.max(0, outs.findIndex((p) => p.id === edge.sourceHandle))
+    const ii = ins.findIndex((p) => p.id === edge.targetHandle)
+    const a = portPosition(s, oi, 'out')
+    const b = portPosition(t, ii < 0 ? ins.length : ii, 'in')
+    return [{ edge, path: bezier(a, b), b }]
   })
 
   const connectable = useMemo(() => {
@@ -647,6 +691,26 @@ export function GraphCanvas({
               </g>
             )
           })}
+          {dormantWires.map((w) => (
+            <g key={w.edge.id}>
+              <path d={w.path} fill="none" stroke={DORMANT_COLOR} strokeWidth={2} strokeDasharray="5 6" strokeLinecap="round" opacity={0.85} />
+              <circle cx={w.b.x} cy={w.b.y} r={4} fill="var(--bg-color, #fff)" stroke={DORMANT_COLOR} strokeWidth={2} strokeDasharray="2 2" />
+              <path
+                d={w.path}
+                fill="none"
+                stroke="transparent"
+                strokeWidth={14}
+                style={{ pointerEvents: 'stroke', cursor: 'pointer' }}
+                onPointerDown={(e) => {
+                  e.stopPropagation()
+                  const rest = (graph.dormantEdges ?? []).filter((x) => x.id !== w.edge.id)
+                  onChange({ ...graph, dormantEdges: rest })
+                }}
+              >
+                <title>Branchement conservé du modèle précédent, inactif avec ce modèle. Il se rebranche si vous revenez à un modèle compatible. Cliquez pour l’oublier.</title>
+              </path>
+            </g>
+          ))}
           {connectMenu && (
             <path
               d={connectMenu.grab.side === 'out' ? bezier(connectMenu.from, connectMenu.at) : bezier(connectMenu.at, connectMenu.from)}
@@ -695,7 +759,7 @@ export function GraphCanvas({
               const nodes = current.nodes.map((n) =>
                 n.id === next.id ? { ...next, position: n.position } : n,
               )
-              onChange(pruneEdges({ ...current, nodes }, catalog))
+              onChange(reconcileEdges({ ...current, nodes }, catalog))
             }}
             onAddMediaReference={media && onUploadMedia ? (handle) => addMediaReference(node.id, handle) : undefined}
             onRun={() => onRun(node.id)}

@@ -15,6 +15,7 @@ export const unsupportedReason: Partial<Record<Operation, string>> = {
   remove: 'La reconstruction du fond exige un moteur d’inpainting avec masque vérifié.',
   move: 'Le comblement de la zone source exige un moteur d’inpainting avec masque vérifié.',
   extend: 'La génération de pixels hors cadre exige un moteur d’extension compatible.',
+  create: 'La création de contenu passe par un modèle de génération : utilisez « Générer depuis ces annotations ».',
 }
 
 export type ExecutionPlan = {

@@ -22,6 +22,7 @@ export interface GraphPatch {
   upsert: GraphNode[]
   remove: string[]
   edges?: GraphEdge[]
+  dormantEdges?: GraphEdge[]
   nodeCounters?: Graph['nodeCounters']
   name?: string
 }
@@ -43,9 +44,10 @@ export function diffGraph(base: Graph, next: Graph): GraphPatch | null {
   const ids = new Set(next.nodes.map((n) => n.id))
   const remove = base.nodes.filter((n) => !ids.has(n.id)).map((n) => n.id)
   const edges = base.edges !== next.edges ? next.edges : undefined
+  const dormantEdges = base.dormantEdges !== next.dormantEdges ? next.dormantEdges ?? [] : undefined
   const nodeCounters = base.nodeCounters !== next.nodeCounters ? next.nodeCounters : undefined
-  if (!upsert.length && !remove.length && !edges && !nodeCounters) return null
-  return { upsert, remove, edges, nodeCounters }
+  if (!upsert.length && !remove.length && !edges && !dormantEdges && !nodeCounters) return null
+  return { upsert, remove, edges, dormantEdges, nodeCounters }
 }
 
 /** Applies a remote patch, keeping the local viewport. */
@@ -64,6 +66,8 @@ export function applyPatch(graph: Graph, patch: GraphPatch): Graph {
     ...graph,
     nodes,
     edges: patch.edges ?? graph.edges.filter((e) => !removed.has(e.source) && !removed.has(e.target)),
+    dormantEdges: (patch.dormantEdges ?? graph.dormantEdges ?? [])
+      .filter((e) => !removed.has(e.source) && !removed.has(e.target)),
     nodeCounters: patch.nodeCounters ?? graph.nodeCounters,
   }
 }

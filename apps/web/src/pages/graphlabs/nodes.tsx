@@ -13,9 +13,11 @@ import {
   PORT_COLORS,
   PORT_GAP,
   PORT_TOP,
+  carryOptions,
   generationInputError,
   generationsOf,
   inputPorts,
+  referenceVariantOf,
   outputItems,
   isVideoGenerationNode,
   mediaForInput,
@@ -383,14 +385,8 @@ function GenerateBody({
   const prompt = promptFor(graph, node.id)
   const mediaPorts = model ? inputPorts(node, catalog).filter((port) => port.type !== 'prompt') : []
   const inputError = model && generationInputError(graph, node.id, model)
-  const referenceVariantId = model?.id === 'flux-3/klein-text-to-image'
-    ? 'flux-3/klein-edit-image'
-    : model?.id === 'minimax-h3/text-to-image'
-      ? 'minimax-h3/image-edit'
-      : model?.id.replace(/text-to-(image|video)$/, 'image-to-$1')
-  const referenceVariant = referenceVariantId !== model?.id
-    ? models.find((item) => item.id === referenceVariantId && item.available && item.imageInputs.max > 0)
-    : undefined
+  const referenceVariant = referenceVariantOf(model, models)
+  const dormant = (graph.dormantEdges ?? []).filter((edge) => edge.target === node.id).length
   const modelTip = (item: CatalogModel) => {
     const { min, max } = item.imageInputs
     const inputs = max === 0 ? 'Entrée texte seule.' : `Images en entrée : ${min === max ? max : `${min} à ${max}`}.`
@@ -410,12 +406,7 @@ function GenerateBody({
           : null)
 
   function setModel(id: string) {
-    const next = catalog.find((m) => m.id === id)
-    const options: Record<string, string> = {}
-    for (const opt of next?.options ?? []) {
-      const kept = node.data.options[opt.name]
-      options[opt.name] = kept && (!opt.values || opt.values.includes(kept)) ? kept : (opt.default ?? '')
-    }
+    const options = carryOptions(catalog.find((m) => m.id === id), node.data.options)
     onChange({ ...node, data: { ...node.data, model: id, options } })
   }
 
@@ -457,6 +448,11 @@ function GenerateBody({
         )}
       </div>
 
+      {dormant > 0 && (
+        <p className="text-[11px] leading-snug text-[#B8692A] dark:text-[#F0B57A]">
+          {dormant === 1 ? '1 branchement du modèle précédent est conservé' : `${dormant} branchements du modèle précédent sont conservés`} en pointillés orange : ce modèle ne les utilise pas.
+        </p>
+      )}
       {referenceVariant && (
         <button type="button" onPointerDown={stop} onClick={() => setModel(referenceVariant.id)} disabled={running || Boolean(restriction)}
           className="self-start text-left text-[11px] font-medium text-violet-700 underline dark:text-violet-300 disabled:opacity-50">

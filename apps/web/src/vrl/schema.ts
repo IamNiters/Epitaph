@@ -28,6 +28,7 @@ const annotationSchemas = (Object.keys(operations) as Operation[]).map((op) => {
       case 'point': return [key, ref('point')]
       case 'color': return [key, { type: 'string', pattern: '^#[0-9a-fA-F]{6}$' }]
       case 'fill': return [key, { const: 'content_aware' }]
+      case 'text': return [key, { type: 'string', maxLength: spec.maxLength }]
     }
   })))
   return closed({
