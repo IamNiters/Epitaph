@@ -1,0 +1,64 @@
+/* Skin: Retro OS — Classic 90s workstation: crisp 1px pixel bevels, system chrome, instant feedback. */
+
+[data-skin="retro-os"] {
+  --radius-full: 0px;
+}
+
+[data-skin="retro-os"] *,
+[data-skin="retro-os"] *::before,
+[data-skin="retro-os"] *::after {
+  transition-duration: 0s !important;
+}
+
+[data-skin="retro-os"] .epitaph-landing,
+[data-skin="retro-os"] .aula-canvas {
+  background-color: var(--ep-canvas);
+  background-image: radial-gradient(color-mix(in srgb, var(--ep-border) 32%, transparent) 1px, transparent 1px);
+  background-size: 6px 6px;
+}
+
+[data-skin="retro-os"] :is(.mat-surface, .glass-panel, .ds-panel, .ds-hero, .aula-window) {
+  background: var(--ep-surface);
+  border: 1px solid var(--ep-border);
+  border-radius: var(--ep-radius);
+  box-shadow: var(--ep-shadow-raised);
+  backdrop-filter: none;
+}
+
+[data-skin="retro-os"] :is(.ds-btn, .btn-secondary) {
+  background: var(--ep-surface);
+  color: var(--ep-text);
+  border: 1px solid var(--ep-border);
+  border-radius: var(--ep-radius);
+  box-shadow: var(--ep-shadow-raised);
+}
+
+[data-skin="retro-os"] :is(.ds-btn:active:where(:not(:disabled)), .btn-secondary:active, .btn-primary:active, .ds-btn[aria-pressed="true"]) {
+  box-shadow: var(--ep-shadow-inset);
+  transform: none;
+}
+
+[data-skin="retro-os"] :is(.ds-btn.ds-accent, .btn-primary) {
+  background: var(--ep-lavender);
+  color: var(--ep-on-lavender);
+  border: 1px solid var(--ep-border);
+  box-shadow: var(--ep-shadow-raised);
+}
+
+[data-skin="retro-os"] :is(input:not([type="range"],[type="color"],[type="checkbox"],[type="radio"]), textarea, select, .ds-flat) {
+  background: var(--ep-surface-secondary);
+  border: 1px solid var(--ep-border);
+  border-radius: var(--ep-radius);
+  box-shadow: var(--ep-shadow-inset);
+}
+
+[data-skin="retro-os"] .ds-top,
+[data-skin="retro-os"] .aula-topbar {
+  background: var(--ep-surface-secondary);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35);
+}
+
+[data-skin="retro-os"] .ds-card:hover {
+  transform: none;
+  box-shadow: var(--ep-shadow-floating);
+}

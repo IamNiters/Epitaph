@@ -1,0 +1,60 @@
+/* Skin: Skeuomorphic — Neo-tactile hardware: directional light gradients, physical bevels, inset inputs. */
+
+[data-skin="skeuomorphic"] .epitaph-landing,
+[data-skin="skeuomorphic"] .aula-canvas {
+  background-color: var(--ep-canvas);
+  background-image:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.04) 0%, transparent 45%, rgba(0, 0, 0, 0.04) 100%);
+}
+
+[data-skin="skeuomorphic"] :is(.mat-surface, .glass-panel, .ds-panel, .aula-window) {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--ep-surface) 94%, #ffffff) 0%,
+    var(--ep-surface) 58%,
+    color-mix(in srgb, var(--ep-surface) 93%, #000000) 100%
+  );
+  border: 1px solid var(--ep-border);
+  box-shadow: var(--ep-shadow-raised);
+}
+
+[data-skin="skeuomorphic"] :is(.ds-btn, .btn-secondary) {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--ep-surface) 88%, #ffffff) 0%,
+    var(--ep-surface) 52%,
+    color-mix(in srgb, var(--ep-surface) 88%, #000000) 100%
+  );
+  border: 1px solid var(--ep-border);
+  box-shadow: var(--ep-shadow-raised);
+}
+
+[data-skin="skeuomorphic"] :is(.ds-btn:active:where(:not(:disabled)), .btn-secondary:active, .btn-primary:active) {
+  transform: translateY(1px);
+  box-shadow: var(--ep-shadow-inset);
+}
+
+[data-skin="skeuomorphic"] :is(.ds-btn.ds-accent, .btn-primary) {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--ep-lavender) 82%, #ffffff) 0%,
+    var(--ep-lavender) 55%,
+    color-mix(in srgb, var(--ep-lavender) 82%, #000000) 100%
+  );
+  color: var(--ep-on-lavender);
+  border-color: color-mix(in srgb, var(--ep-lavender) 75%, #000000);
+  box-shadow: var(--ep-shadow-raised);
+}
+
+[data-skin="skeuomorphic"] :is(input:not([type="range"],[type="color"],[type="checkbox"],[type="radio"]), textarea, select, .ds-segment, .ds-flat) {
+  background: var(--ep-surface-secondary);
+  box-shadow: var(--ep-shadow-inset);
+}
+
+[data-skin="skeuomorphic"] .ds-switch {
+  box-shadow: var(--ep-shadow-inset);
+}
+
+[data-skin="skeuomorphic"] .ds-switch::after {
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.7);
+}

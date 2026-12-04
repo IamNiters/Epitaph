@@ -1,0 +1,49 @@
+/* Skin: Focus / E-Ink — Maximum WCAG AAA legibility, zero motion, zero visual noise. */
+
+[data-skin="focus"] *,
+[data-skin="focus"] *::before,
+[data-skin="focus"] *::after {
+  animation-duration: 0s !important;
+  transition-duration: 0s !important;
+}
+
+[data-skin="focus"] .epitaph-landing,
+[data-skin="focus"] .aula-canvas,
+[data-skin="focus"] .ds {
+  background-image: none !important;
+  background-color: var(--ep-canvas);
+  color: var(--ep-text);
+  line-height: 1.65;
+}
+
+[data-skin="focus"] :is(.mat-surface, .glass-panel, .glass-panel-dark, .ds-panel, .ds-hero, .aula-window) {
+  background: var(--ep-surface);
+  border: var(--ep-border-width, 1.5px) solid var(--ep-border);
+  border-radius: var(--ep-radius);
+  box-shadow: none;
+  backdrop-filter: none;
+}
+
+[data-skin="focus"] :is(.ds-btn, .btn-secondary) {
+  background: var(--ep-surface);
+  color: var(--ep-text);
+  border: 1.5px solid var(--ep-border);
+  box-shadow: none;
+}
+
+[data-skin="focus"] :is(.ds-btn.ds-accent, .btn-primary) {
+  background: var(--ep-text);
+  color: var(--ep-canvas);
+  border: 1.5px solid var(--ep-text);
+}
+
+[data-skin="focus"] :focus-visible {
+  outline: 3px solid var(--ep-text);
+  outline-offset: 3px;
+}
+
+[data-skin="focus"] .ds-card:hover {
+  transform: none;
+  box-shadow: none;
+  outline: 2px solid var(--ep-text);
+}

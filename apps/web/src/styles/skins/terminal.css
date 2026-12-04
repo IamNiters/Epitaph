@@ -1,0 +1,91 @@
+/* Skin: Terminal — Minimalist TUI, monospace, 1px rules, inverse hover, micro CLI cues. */
+
+[data-skin="terminal"] {
+  --radius-full: 0px;
+  font-variant-numeric: tabular-nums;
+}
+
+[data-skin="terminal"] .epitaph-landing,
+[data-skin="terminal"] .aula-canvas {
+  background-image: none !important;
+  background-color: var(--ep-canvas);
+}
+
+[data-skin="terminal"] :is(.mat-surface, .glass-panel, .glass-panel-dark, .ds-panel, .ds-hero, .aula-window) {
+  background-image: none;
+  background-color: var(--ep-surface);
+  border: 1px solid var(--ep-border);
+  border-radius: var(--ep-radius);
+  box-shadow: var(--ep-shadow-flat);
+  backdrop-filter: none;
+}
+
+[data-skin="terminal"] :is(.ds-btn, .btn-secondary, .epitaph-landing button, .epitaph-landing a.mat-surface) {
+  border-radius: var(--ep-radius);
+  transition-duration: var(--ep-duration);
+}
+
+/* Video-inversion hover on primary buttons and interactive buttons */
+[data-skin="terminal"] :is(.ds-btn:hover:where(:not(:disabled)), .btn-secondary:hover) {
+  background: var(--ep-text);
+  color: var(--ep-canvas);
+  border-color: var(--ep-text);
+}
+
+[data-skin="terminal"] .ds-btn.ds-accent {
+  background: var(--ep-lavender);
+  color: var(--ep-on-lavender);
+  border-color: var(--ep-lavender);
+}
+
+[data-skin="terminal"] .ds-btn.ds-accent:hover {
+  background: var(--ep-text);
+  color: var(--ep-canvas);
+  border-color: var(--ep-text);
+}
+
+[data-skin="terminal"] :is(.ds-upload, .ds-padding-example > div) {
+  border-style: dashed;
+}
+
+/* Micro-detail: active navigation prefix ">" and square status indicators */
+[data-skin="terminal"] .ds-sidebar nav a[aria-current],
+[data-skin="terminal"] .epitaph-landing nav a[aria-current="page"] {
+  border-color: var(--ep-lavender);
+  color: var(--ep-text);
+}
+
+[data-skin="terminal"] .ds-sidebar nav a[aria-current] span::before {
+  content: "> ";
+  color: var(--ep-lavender);
+  font-weight: 700;
+}
+
+[data-skin="terminal"] :is(.ds-side-foot > span, .ds-kicker > span, .epitaph-app .local i) {
+  border-radius: 0;
+  width: 6px;
+  height: 6px;
+}
+
+[data-skin="terminal"] :is(h1, h2, h3, .ds-side-label, .ds-kicker) {
+  letter-spacing: -0.01em;
+}
+
+[data-skin="terminal"] :focus-visible {
+  outline: 2px solid var(--ep-lavender);
+  outline-offset: 2px;
+  border-radius: 0;
+}
+
+[data-skin="terminal"] .ds-card:hover {
+  transform: none;
+  border-color: var(--ep-text);
+  box-shadow: none;
+}
+
+[data-skin="terminal"] .ds-app-icon {
+  border-radius: var(--ep-radius);
+  box-shadow: none;
+  border: 1px solid var(--ep-border);
+  color: var(--ep-on-accent);
+}

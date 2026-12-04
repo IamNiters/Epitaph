@@ -232,3 +232,13 @@ html.ds-page:has(.ds[data-ep-theme="dark"]) { background: #19181c; }
 .ds-access h1 { font-family: var(--ep-font-heading); font-size: clamp(1.8rem, 6vw, 2.45rem); line-height: 1.1; letter-spacing: -.05em; }
 .ds-access-brand { display: flex; align-items: center; gap: 8px; letter-spacing: .16em; font-weight: 800; }
 .ds-access .ds-hero-link { justify-self: start; padding: 0; }
+
+.ds-skin-grid { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 170px), 1fr)); margin-top: 16px; }
+.ds-skin-card { display: grid; gap: 6px; padding: 11px; text-align: left; border: 1px solid var(--ep-border); border-radius: calc(var(--ep-radius) * .75); background: var(--ep-canvas); color: var(--ep-text); cursor: pointer; transition: border-color var(--ep-duration) var(--ds-ease), background var(--ep-duration) var(--ds-ease); }
+.ds-skin-card:hover { background: var(--ep-surface-secondary); }
+.ds-skin-card[aria-pressed="true"] { border-color: var(--ep-lavender); background: color-mix(in srgb, var(--ep-lavender) 18%, var(--ep-surface)); box-shadow: 0 0 0 1px var(--ep-lavender); }
+.ds-skin-card strong { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: .88em; }
+.ds-skin-card small { color: var(--ep-muted); font-size: .74em; line-height: 1.35; }
+.ds-skin-dots { display: flex; align-items: center; gap: 4px; margin-top: 2px; }
+.ds-skin-dots i { width: 11px; height: 11px; border: 1px solid var(--ep-border); display: inline-block; }
+.ds-target-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }

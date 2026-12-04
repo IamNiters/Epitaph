@@ -1,0 +1,54 @@
+/* Skin: Neo-Brutalist — Bold 2px ink borders, zero radius, unapologetic solid offset shadows, pop accents. */
+
+[data-skin="neo-brutalist"] {
+  --radius-full: 0px;
+}
+
+[data-skin="neo-brutalist"] .epitaph-landing,
+[data-skin="neo-brutalist"] .aula-canvas {
+  background-image: none;
+  background-color: var(--ep-canvas);
+}
+
+[data-skin="neo-brutalist"] :is(.mat-surface, .glass-panel, .ds-panel, .ds-hero, .aula-window) {
+  background: var(--ep-surface);
+  border: 2px solid var(--ep-border);
+  border-radius: var(--ep-radius);
+  box-shadow: var(--ep-shadow-raised);
+  backdrop-filter: none;
+}
+
+[data-skin="neo-brutalist"] :is(.ds-btn, .btn-primary, .btn-secondary) {
+  border: 2px solid var(--ep-border);
+  border-radius: var(--ep-radius);
+  font-weight: 700;
+  box-shadow: 3px 3px 0 var(--ep-border);
+  transition: transform var(--ep-duration) ease, box-shadow var(--ep-duration) ease;
+}
+
+[data-skin="neo-brutalist"] :is(.ds-btn:hover:where(:not(:disabled)), .btn-primary:hover, .btn-secondary:hover) {
+  transform: translate(-1px, -1px);
+  box-shadow: 5px 5px 0 var(--ep-border);
+}
+
+[data-skin="neo-brutalist"] :is(.ds-btn:active:where(:not(:disabled)), .btn-primary:active, .btn-secondary:active) {
+  transform: translate(2px, 2px);
+  box-shadow: 0 0 0 var(--ep-border);
+}
+
+[data-skin="neo-brutalist"] .ds-btn.ds-accent {
+  background: var(--ep-butter);
+  color: #111111;
+  border-color: var(--ep-border);
+}
+
+[data-skin="neo-brutalist"] .ds-card:hover {
+  transform: translate(-2px, -2px);
+  box-shadow: var(--ep-shadow-floating);
+}
+
+[data-skin="neo-brutalist"] .ds-app-icon {
+  border-radius: var(--ep-radius);
+  border: 2px solid var(--ep-border);
+  box-shadow: 2px 2px 0 var(--ep-border);
+}

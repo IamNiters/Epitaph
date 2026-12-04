@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
+import { useOptionalAppearance } from '../../theme/AppearanceContext'
 
-/** Shares the landing page theme preference (same storage key). */
+/** Shares the theme preference with AppearanceProvider (and falls back locally if unmounted). */
 const KEY = 'epitaph.landing.theme'
 
 export type Theme = 'light' | 'dark'
@@ -16,13 +17,20 @@ function read(): Theme {
 }
 
 export function useTheme(): [Theme, () => void] {
-  const [theme, setTheme] = useState<Theme>(read)
+  const appearance = useOptionalAppearance()
+  const [fallback, setFallback] = useState<Theme>(read)
+
   useEffect(() => {
+    if (appearance) return
     try {
-      localStorage.setItem(KEY, theme)
+      localStorage.setItem(KEY, fallback)
     } catch {
       // Ignore storage access errors
     }
-  }, [theme])
-  return [theme, () => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))]
+  }, [appearance, fallback])
+
+  if (appearance) {
+    return [appearance.resolved.mode, appearance.toggleCurrentMode]
+  }
+  return [fallback, () => setFallback((t) => (t === 'dark' ? 'light' : 'dark'))]
 }
