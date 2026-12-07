@@ -11,6 +11,7 @@ import {
   listClasses,
   listOrgMembers,
   removeOrgMember,
+  renameOrgMember,
   updateOrganization,
   setOrgMemberRole,
   type OrgRole,
@@ -217,6 +218,7 @@ export function OrganizationPage() {
               addHint="Ajoutez un compte EPITAPH existant par son adresse e-mail. Les enseignant·es peuvent créer des classes ; l’administration gère les membres et toutes les classes."
               onAdd={async (email, r) => members.setData(await addOrgMember(id, email, r))}
               onChangeRole={async (userId, r) => members.setData(await setOrgMemberRole(id, userId, r))}
+              onRename={async (userId, name) => members.setData(await renameOrgMember(id, userId, name))}
               onRemove={async (userId) => {
                 await removeOrgMember(id, userId)
                 if (userId === user?.id) navigate('/apps/aula/espace')

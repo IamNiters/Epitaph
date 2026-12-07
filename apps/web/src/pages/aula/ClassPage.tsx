@@ -11,6 +11,7 @@ import {
   listClassMembers,
   regenerateJoinCode,
   removeClassMember,
+  renameClassMember,
   updateClass,
   type Assignment,
   type ClassRole,
@@ -239,6 +240,7 @@ export function ClassPage() {
                 members.setData(await addClassMember(id, email, r))
                 await cls.reload()
               }}
+              onRename={async (userId, name) => members.setData(await renameClassMember(id, userId, name))}
               onRemove={async (userId) => {
                 await removeClassMember(id, userId)
                 if (userId === user?.id) navigate('/apps/aula/espace')

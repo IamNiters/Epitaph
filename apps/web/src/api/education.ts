@@ -96,6 +96,8 @@ export const addOrgMember = (id: string, email: string, role: OrgRole) =>
   apiRequest<Member[]>(`/organizations/${id}/members`, json('POST', { email, role }))
 export const setOrgMemberRole = (id: string, userId: string, role: OrgRole) =>
   apiRequest<Member[]>(`/organizations/${id}/members/${userId}`, json('PATCH', { role }))
+export const renameOrgMember = (id: string, userId: string, displayName: string) =>
+  apiRequest<Member[]>(`/organizations/${id}/members/${userId}/name`, json('PUT', { displayName }))
 export const removeOrgMember = (id: string, userId: string) =>
   apiRequest<void>(`/organizations/${id}/members/${userId}`, { method: 'DELETE' })
 
@@ -115,6 +117,8 @@ export const addClassMember = (id: string, email: string, role: ClassRole) =>
   apiRequest<Member[]>(`/classes/${id}/members`, json('POST', { email, role }))
 export const assignClassStudent = (id: string, userId: string) =>
   apiRequest<void>(`/classes/${id}/students`, json('POST', { userId }))
+export const renameClassMember = (id: string, userId: string, displayName: string) =>
+  apiRequest<Member[]>(`/classes/${id}/members/${userId}/name`, json('PUT', { displayName }))
 export const removeClassMember = (id: string, userId: string) =>
   apiRequest<void>(`/classes/${id}/members/${userId}`, { method: 'DELETE' })
 

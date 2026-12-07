@@ -370,6 +370,23 @@ pub async fn require_class_teacher(db: &PgPool, class: Uuid, user: Uuid) -> AppR
     }
 }
 
+/// The user is enrolled in the class and is effectively a student there
+/// (organization owners/admins count as teachers).
+pub async fn is_class_student(db: &PgPool, class: Uuid, user: Uuid) -> AppResult<bool> {
+    Ok(sqlx::query_scalar(&format!(
+        "SELECT EXISTS (
+            SELECT 1 FROM class_members cm
+            JOIN classes c ON c.id = cm.class_id
+            LEFT JOIN organization_members om ON om.organization_id = c.organization_id AND om.user_id = cm.user_id
+            WHERE cm.class_id = $1 AND cm.user_id = $2 AND {EFFECTIVE_ROLE} = 'student'
+        )"
+    ))
+    .bind(class)
+    .bind(user)
+    .fetch_one(db)
+    .await?)
+}
+
 pub async fn require_class_exists(db: &PgPool, class: Uuid) -> AppResult<()> {
     let found: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM classes WHERE id = $1)")
         .bind(class)

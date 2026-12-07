@@ -180,6 +180,39 @@ pub async fn update_org_member(
     Ok(Json(edu::list_org_members(&state.db, id).await?))
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RenameBody {
+    display_name: String,
+}
+
+fn validated_display_name(raw: &str) -> AppResult<String> {
+    // Collapse internal whitespace so "Prénom  Nom" stays tidy.
+    let collapsed = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    validation::text("displayName", &collapsed, 1, 80)
+}
+
+/// Managers rename the students of their organization.
+pub async fn rename_org_member(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path((id, user)): Path<(Uuid, Uuid)>,
+    Json(body): Json<RenameBody>,
+) -> AppResult<Json<Vec<Member>>> {
+    edu::require_org_role(&state.db, id, auth.id, MANAGERS).await?;
+    let target_role = edu::org_role(&state.db, id, user)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    if target_role != "student" {
+        return Err(AppError::Forbidden(
+            "seuls les noms des élèves peuvent être modifiés".into(),
+        ));
+    }
+    let name = validated_display_name(&body.display_name)?;
+    users::set_display_name(&state.db, user, &name).await?;
+    Ok(Json(edu::list_org_members(&state.db, id).await?))
+}
+
 /// Managers remove members; any member can remove themselves (leave).
 pub async fn remove_org_member(
     State(state): State<AppState>,
@@ -413,6 +446,24 @@ pub async fn assign_student(
     edu::require_class_teacher(&state.db, id, auth.id).await?;
     edu::add_class_member(&state.db, id, body.user_id, "student", false).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Teachers rename the students of their class.
+pub async fn rename_class_member(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path((id, user)): Path<(Uuid, Uuid)>,
+    Json(body): Json<RenameBody>,
+) -> AppResult<Json<Vec<Member>>> {
+    edu::require_class_teacher(&state.db, id, auth.id).await?;
+    if !edu::is_class_student(&state.db, id, user).await? {
+        return Err(AppError::Forbidden(
+            "seuls les noms des élèves de cette classe peuvent être modifiés".into(),
+        ));
+    }
+    let name = validated_display_name(&body.display_name)?;
+    users::set_display_name(&state.db, user, &name).await?;
+    Ok(Json(edu::list_class_members(&state.db, id).await?))
 }
 
 /// Teachers remove anyone; students can leave.

@@ -2674,3 +2674,70 @@ async fn classmates_collaborate_on_invited_workflows(db: PgPool) {
     );
     assert_eq!(app.get(&used_url, &ben).await.status, StatusCode::NOT_FOUND);
 }
+
+#[sqlx::test]
+async fn managers_and_teachers_rename_students(db: PgPool) {
+    let app = spawn_app(db, None, |_| {}).await;
+    let teacher = app.signup("rename-teacher@example.com").await;
+    let student = app.signup("rename-student@example.com").await;
+    let class = class_with(&app, &teacher, &[&student]).await;
+    let org = app
+        .get(&format!("/api/v1/classes/{class}"), &teacher)
+        .await
+        .json()["organizationId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let student_id = id(&app.get("/api/v1/auth/me", &student).await.json());
+    let teacher_id = id(&app.get("/api/v1/auth/me", &teacher).await.json());
+    let rename = |path: String, cookie: String, name: &'static str| {
+        let app = &app;
+        async move {
+            app.call(
+                Method::PUT,
+                &path,
+                Some(&cookie),
+                Some(json!({"displayName": name})),
+            )
+            .await
+        }
+    };
+
+    // A teacher of the class renames a student.
+    let class_path = format!("/api/v1/classes/{class}/members/{student_id}/name");
+    let res = rename(class_path.clone(), teacher.clone(), "  Léa   Martin ").await;
+    assert_eq!(res.status, StatusCode::OK, "{:?}", res.json());
+    let listed = res.json();
+    let renamed = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["userId"] == student_id.as_str())
+        .unwrap();
+    assert_eq!(renamed["displayName"], "Léa Martin");
+
+    // The organization's manager renames them too.
+    let org_path = format!("/api/v1/organizations/{org}/members/{student_id}/name");
+    let res = rename(org_path, teacher.clone(), "Léa Dupont").await;
+    assert_eq!(res.status, StatusCode::OK, "{:?}", res.json());
+    let me = app.get("/api/v1/auth/me", &student).await.json();
+    assert_eq!(me["displayName"], "Léa Dupont");
+
+    // Students cannot rename anyone, empty names are rejected, and only
+    // students can be renamed.
+    assert_eq!(
+        rename(class_path.clone(), student.clone(), "Pirate")
+            .await
+            .status,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        rename(class_path, teacher.clone(), "   ").await.status,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    let teacher_path = format!("/api/v1/organizations/{org}/members/{teacher_id}/name");
+    assert_eq!(
+        rename(teacher_path, teacher.clone(), "Autre").await.status,
+        StatusCode::FORBIDDEN
+    );
+}
