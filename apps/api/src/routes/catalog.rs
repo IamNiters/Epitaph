@@ -27,6 +27,7 @@ pub struct ModelView {
     market_slug: &'static str,
     frame_inputs: usize,
     requires_reference_video: bool,
+    featured: bool,
 }
 
 #[derive(Serialize)]
@@ -68,6 +69,7 @@ pub async fn models(State(state): State<AppState>) -> Json<CatalogResponse> {
                     market_slug: market_slug(spec.id),
                     frame_inputs: spec.frame_inputs(),
                     requires_reference_video: spec.requires_reference_video(),
+                    featured: spec.featured(),
                 }
             })
             .collect(),

@@ -40,10 +40,15 @@ pub struct ImageInputs {
 impl ModelSpec {
     pub fn frame_inputs(&self) -> usize {
         match self.id {
-            "veo3-fast" | "veo3-quality" => 2,
+            "veo3-fast" | "veo3-quality" | "happywan/video" => 2,
             "kling-2.6/image-to-video" => 1,
             _ => 0,
         }
+    }
+
+    /// Highlighted first in the GraphLabs model catalog.
+    pub fn featured(&self) -> bool {
+        matches!(self.id, "happywan/video" | "happywan/video-reference")
     }
 
     pub fn requires_reference_video(&self) -> bool {
@@ -100,6 +105,11 @@ const KLING_SOUND: OptionSpec = OptionSpec {
     default: Some("false"),
     required: false,
 };
+
+const HAPPYWAN_RESOLUTION: OptionSpec = choice("resolution", &["480P", "720P", "1080P"], "720P");
+const HAPPYWAN_DURATION: OptionSpec = choice("duration", &["5", "10", "15", "20", "30"], "5");
+const HAPPYWAN_SOUND: OptionSpec = choice("sound", &["true", "false"], "true");
+const HAPPYWAN_RATIOS: &[&str] = &["adaptive", "16:9", "9:16", "1:1", "4:3", "3:4", "21:9"];
 
 const fn choice(
     name: &'static str,
@@ -258,6 +268,34 @@ pub const MODELS: &[ModelSpec] = &[
         choice("aspectRatio", &["auto", "9:16", "2:3", "3:4", "1:1", "4:3", "3:2", "16:9", "21:9"], "auto"),
         choice("resolution", &["2k", "4k", "8k"], "2k"),
     ]),
+    ModelSpec {
+        id: "happywan/video",
+        kind: "video",
+        label: "HappyWan · Vidéo",
+        description: "Vidéo avec son depuis le texte, ou depuis une image de début et/ou de fin ; plans enchaînés jusqu’à 30 secondes.",
+        prompt_required: true,
+        image_inputs: ImageInputs { min: 0, max: 2 },
+        options: &[
+            choice("aspectRatio", HAPPYWAN_RATIOS, "adaptive"),
+            HAPPYWAN_RESOLUTION,
+            HAPPYWAN_DURATION,
+            HAPPYWAN_SOUND,
+        ],
+    },
+    ModelSpec {
+        id: "happywan/video-reference",
+        kind: "video",
+        label: "HappyWan · Références",
+        description: "Vidéo avec son guidée par une à neuf images de référence (Image1, Image2… dans le prompt).",
+        prompt_required: true,
+        image_inputs: ImageInputs { min: 1, max: 9 },
+        options: &[
+            choice("aspectRatio", HAPPYWAN_RATIOS, "adaptive"),
+            HAPPYWAN_RESOLUTION,
+            HAPPYWAN_DURATION,
+            HAPPYWAN_SOUND,
+        ],
+    },
     ModelSpec {
         id: "veo3-fast",
         kind: "video",
@@ -420,6 +458,15 @@ pub fn estimated_credits(
             "1080p" => 255.0,
             _ => 250.0,
         },
+        "happywan/video" | "happywan/video-reference" => {
+            // Billed per output second (https://kie.ai/happywan).
+            let per_second = match opt("resolution") {
+                "1080P" => 40.0,
+                "480P" => 10.0,
+                _ => 20.0,
+            };
+            per_second * opt("duration").parse::<f64>().unwrap_or(5.0)
+        }
         "kling-2.6/motion-control" => {
             // The input clip sets the duration. Reserve up to the allowed maximum.
             let seconds = if opt("characterOrientation") == "image" {
@@ -466,6 +513,7 @@ pub fn market_slug(id: &str) -> &'static str {
         "flux-3/klein-text-to-image" | "flux-3/klein-edit-image" => "flux-3",
         "kling-4-0/image" => "kling-image-4-0",
         "veo3-fast" | "veo3-quality" | "veo3-fast-reference" => "veo-3-1",
+        "happywan/video" | "happywan/video-reference" => "happywan",
         "kling-2.6/text-to-video" | "kling-2.6/image-to-video" => "kling-2-6",
         "kling-2.6/motion-control" => "kling-2.6-motion-control",
         "image-upscale" => "image-upscaler",

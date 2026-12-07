@@ -62,6 +62,10 @@ interface Entry extends KieMarketModel {
   choices: CatalogModel[]
 }
 
+function isFeatured(entry: Entry): boolean {
+  return entry.choices.some((model) => model.featured)
+}
+
 function localTasks(model: CatalogModel): string[] {
   if (model.kind === 'upscale') return ['Image Upscale']
   const output = model.kind === 'image' ? 'Image' : 'Video'
@@ -141,7 +145,7 @@ export function KieModelBrowser({ models, selectedId, initialTask = '', onSelect
       return ap === bp ? alphabetical.compare(a.name, b.name) : ap - bp
     }
     const availability = Number(Boolean(b.choices.length)) - Number(Boolean(a.choices.length))
-    return (sort === 'ready' ? availability : 0)
+    return (sort === 'ready' ? Number(isFeatured(b)) - Number(isFeatured(a)) || availability : 0)
       || (b.listedAt ?? 0) - (a.listedAt ?? 0)
       || alphabetical.compare(a.name, b.name)
   })
@@ -223,6 +227,11 @@ export function KieModelBrowser({ models, selectedId, initialTask = '', onSelect
                       {entry.coverUrl && <img src={entry.coverUrl} loading="lazy" decoding="async" alt="" referrerPolicy="no-referrer"
                         onError={(event) => { event.currentTarget.hidden = true }}
                         className="absolute inset-0 w-full h-full object-cover" />}
+                      {isFeatured(entry) && (
+                        <span className="absolute left-2 top-2 rounded-full bg-violet-600 px-2 py-0.5 text-[10px] font-semibold text-white shadow">
+                          À la une
+                        </span>
+                      )}
                     </div>
                     <div className="w-full px-3 py-2.5">
                       <p className={`text-[11px] truncate ${mutedClass}`}>{entry.provider}</p>
