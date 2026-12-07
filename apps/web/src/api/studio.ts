@@ -119,6 +119,8 @@ export interface CatalogModel {
   imageInputs: { min: number; max: number }
   frameInputs?: number
   requiresReferenceVideo?: boolean
+  /** Highlighted first in the GraphLabs model catalog. */
+  featured?: boolean
 }
 
 export const fetchCatalog = () =>

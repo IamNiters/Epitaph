@@ -187,6 +187,28 @@ pub fn task_body(request: &GenerationRequest) -> Option<Value> {
                 "enable_translation": true,
             }
         }),
+        "happywan/video" | "happywan/video-reference" => {
+            let mut input = json!({
+                "prompt": request.prompt,
+                "resolution": opt("resolution"),
+                "aspect_ratio": opt("aspectRatio"),
+                "duration": opt("duration").parse::<u32>().unwrap_or(5),
+                "audio": opt("sound") != "false",
+                "nsfw_checker": true,
+            });
+            if request.model == "happywan/video-reference" {
+                input["reference_image_urls"] = json!(request.image_urls);
+            } else {
+                // GraphLabs sends the start frame first, then the end frame.
+                if let Some(first) = request.image_urls.first() {
+                    input["first_frame_url"] = json!(first);
+                }
+                if let Some(last) = request.image_urls.get(1) {
+                    input["last_frame_url"] = json!(last);
+                }
+            }
+            json!({ "model": "happywan/video", "input": input })
+        }
         "kling-2.6/motion-control" => json!({
             "model": request.model,
             "input": {
@@ -437,6 +459,33 @@ mod tests {
         assert_eq!(text["input"]["sound"], true);
         assert_eq!(text["input"]["aspect_ratio"], "9:16");
         assert!(text["input"].get("image_urls").is_none());
+
+        let wan = body("happywan/video", json!({}), &[]);
+        assert_eq!(wan["model"], "happywan/video");
+        assert_eq!(wan["input"]["duration"], 5);
+        assert_eq!(wan["input"]["audio"], true);
+        assert_eq!(wan["input"]["resolution"], "720P");
+        assert!(wan["input"].get("first_frame_url").is_none());
+        let frames = body(
+            "happywan/video",
+            json!({"sound": "false", "duration": "15", "resolution": "1080P"}),
+            &["https://a/1.png", "https://a/2.png"],
+        );
+        assert_eq!(frames["input"]["first_frame_url"], "https://a/1.png");
+        assert_eq!(frames["input"]["last_frame_url"], "https://a/2.png");
+        assert_eq!(frames["input"]["audio"], false);
+        assert_eq!(frames["input"]["duration"], 15);
+        let refs = body(
+            "happywan/video-reference",
+            json!({}),
+            &["https://a/1.png", "https://a/2.png"],
+        );
+        assert_eq!(refs["model"], "happywan/video");
+        assert_eq!(
+            refs["input"]["reference_image_urls"],
+            json!(["https://a/1.png", "https://a/2.png"])
+        );
+        assert!(refs["input"].get("first_frame_url").is_none());
 
         let image = body("kling-2.6/image-to-video", json!({}), &["https://a/1.png"]);
         assert_eq!(image["input"]["image_urls"], json!(["https://a/1.png"]));

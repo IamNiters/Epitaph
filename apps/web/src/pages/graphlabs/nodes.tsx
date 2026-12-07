@@ -528,7 +528,7 @@ function GenerateBody({
                 >
                   {opt.values.map((v) => (
                     <option key={v} value={v}>
-                      {opt.name === 'sound' ? (v === 'true' ? 'Avec audio' : 'Sans audio') : v}
+                      {opt.name === 'sound' ? (v === 'true' ? 'Avec audio' : 'Sans audio') : v === 'adaptive' ? 'Auto' : v}
                     </option>
                   ))}
                 </select>
