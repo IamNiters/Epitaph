@@ -162,6 +162,20 @@ pub async fn update_profile(db: &PgPool, id: Uuid, patch: ProfilePatch<'_>) -> A
     .ok_or(AppError::Unauthorized)
 }
 
+/// Renames a user (used by teachers and organization managers for students).
+pub async fn set_display_name(db: &PgPool, id: Uuid, display_name: &str) -> AppResult<()> {
+    let updated =
+        sqlx::query("UPDATE users SET display_name = $2, updated_at = now() WHERE id = $1")
+            .bind(id)
+            .bind(display_name)
+            .execute(db)
+            .await?;
+    if updated.rows_affected() == 0 {
+        return Err(AppError::NotFound);
+    }
+    Ok(())
+}
+
 pub async fn id_by_email(db: &PgPool, email: &str) -> AppResult<Option<Uuid>> {
     Ok(sqlx::query_scalar("SELECT id FROM users WHERE email = $1")
         .bind(email)
