@@ -2,8 +2,8 @@
 # checks pass. A pull request is deployed when it is merged into main.
 #
 # Repository secrets (Settings > Secrets and variables > Actions):
-#   DEPLOY_HOST         server address, e.g. 46.105.110.12
-#   DEPLOY_USER         SSH user that owns /opt/epitaph, e.g. admin
+#   DEPLOY_HOST         server address
+#   DEPLOY_USER         SSH user that owns /opt/epitaph
 #   DEPLOY_SSH_KEY      private key whose public half is in that user's
 #                       ~/.ssh/authorized_keys on the server
 #   DEPLOY_KNOWN_HOSTS  output of `ssh-keyscan -t ed25519 <host>`
@@ -94,6 +94,21 @@ jobs:
           printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key
           chmod 600 ~/.ssh/deploy_key
           printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+      - name: Check deploy secrets
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          missing=""
+          for name in DEPLOY_HOST DEPLOY_USER DEPLOY_SSH_KEY DEPLOY_KNOWN_HOSTS; do
+            [ -n "${!name}" ] || missing="$missing $name"
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::Missing repository secrets:$missing (see the comment at the top of this workflow)"
+            exit 1
+          fi
       - name: Deploy
         env:
           TARGET: ${{ secrets.DEPLOY_USER }}@${{ secrets.DEPLOY_HOST }}
