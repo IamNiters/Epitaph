@@ -236,20 +236,22 @@ function MediaBody({ node, media, onUploadMedia, onChange }: NodeCardProps & { n
   const [error, setError] = useState<string | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
   const isVideo = node.type === 'video'
-  const items = (media ?? []).filter((m) => m.kind === node.type &&
-    (!isVideo || ['video/mp4', 'video/quicktime'].includes(m.contentType)))
   const choose = (m: Media) => {
     onChange({ ...node, data: { mediaId: m.id, name: m.originalFilename } })
     setPicking(false)
   }
 
-  if (!media || !onUploadMedia) {
+  if (!media) {
     return (
       <div className="h-28 rounded-xl border border-dashed border-stone-300/80 dark:border-white/15 flex items-center justify-center text-center px-4 text-[11px] text-stone-400">
         Connectez-vous pour utiliser vos médias (galerie ou import).
       </div>
     )
   }
+
+  const items = media.filter((m) => m.kind === node.type &&
+    (!isVideo || ['video/mp4', 'video/quicktime'].includes(m.contentType)))
+  const emptyMessage = isVideo ? 'Choisissez ou importez une vidéo MP4 ou MOV.' : 'Choisissez une image de votre galerie ou importez-en une.'
 
   return (
     <div className="flex flex-col gap-2" onPointerDown={stop}>
@@ -263,50 +265,52 @@ function MediaBody({ node, media, onUploadMedia, onChange }: NodeCardProps & { n
         />
       ) : (
         <div className="h-24 rounded-xl border border-dashed border-stone-300/80 dark:border-white/15 flex items-center justify-center text-center px-4 text-[11px] text-stone-400">
-          {isVideo ? 'Choisissez ou importez une vidéo MP4 ou MOV.' : 'Choisissez une image de votre galerie ou importez-en une.'}
+          {onUploadMedia ? emptyMessage : 'Aucun média associé à ce bloc.'}
         </div>
       )}
       {node.data.name && <p className="text-[10px] text-stone-500 truncate">{node.data.name}</p>}
-      <div className="flex gap-1.5">
-        <button
-          type="button"
-          onClick={() => setPicking((p) => !p)}
-          className="flex-1 inline-flex items-center justify-center gap-1 rounded-lg border border-stone-200 dark:border-white/10 px-2 py-1.5 text-[11px] font-medium hover:bg-stone-50 dark:hover:bg-white/5"
-        >
-          <ImageIcon size={12} /> Galerie
-        </button>
-        <button
-          type="button"
-          disabled={uploading}
-          onClick={() => fileRef.current?.click()}
-          className="flex-1 inline-flex items-center justify-center gap-1 rounded-lg border border-stone-200 dark:border-white/10 px-2 py-1.5 text-[11px] font-medium hover:bg-stone-50 dark:hover:bg-white/5 disabled:opacity-50"
-        >
-          {uploading ? <Loader2 size={12} className="animate-spin" /> : <Upload size={12} />} Importer
-        </button>
-        <input
-          ref={fileRef}
-          type="file"
-          accept={isVideo ? 'video/mp4,video/quicktime,.mov,.mp4' : 'image/png,image/jpeg,image/webp'}
-          className="hidden"
-          onChange={async (e) => {
-            const file = e.target.files?.[0]
-            e.target.value = ''
-            if (!file) return
-            setUploading(true)
-            setError(null)
-            try {
-              const created = await onUploadMedia(file)
-              if (created) choose(created)
-            } catch (err) {
-              setError(err instanceof Error ? err.message : 'Import impossible.')
-            } finally {
-              setUploading(false)
-            }
-          }}
-        />
-      </div>
-      {error && <p className="text-[10px] text-red-600">{error}</p>}
-      {picking && (
+      {onUploadMedia && (
+        <div className="flex gap-1.5">
+          <button
+            type="button"
+            onClick={() => setPicking((p) => !p)}
+            className="flex-1 inline-flex items-center justify-center gap-1 rounded-lg border border-stone-200 dark:border-white/10 px-2 py-1.5 text-[11px] font-medium hover:bg-stone-50 dark:hover:bg-white/5"
+          >
+            <ImageIcon size={12} /> Galerie
+          </button>
+          <button
+            type="button"
+            disabled={uploading}
+            onClick={() => fileRef.current?.click()}
+            className="flex-1 inline-flex items-center justify-center gap-1 rounded-lg border border-stone-200 dark:border-white/10 px-2 py-1.5 text-[11px] font-medium hover:bg-stone-50 dark:hover:bg-white/5 disabled:opacity-50"
+          >
+            {uploading ? <Loader2 size={12} className="animate-spin" /> : <Upload size={12} />} Importer
+          </button>
+          <input
+            ref={fileRef}
+            type="file"
+            accept={isVideo ? 'video/mp4,video/quicktime,.mov,.mp4' : 'image/png,image/jpeg,image/webp'}
+            className="hidden"
+            onChange={async (e) => {
+              const file = e.target.files?.[0]
+              e.target.value = ''
+              if (!file) return
+              setUploading(true)
+              setError(null)
+              try {
+                const created = await onUploadMedia(file)
+                if (created) choose(created)
+              } catch (err) {
+                setError(err instanceof Error ? err.message : 'Import impossible.')
+              } finally {
+                setUploading(false)
+              }
+            }}
+          />
+        </div>
+      )}
+      {onUploadMedia && error && <p className="text-[10px] text-red-600">{error}</p>}
+      {onUploadMedia && picking && (
         <div className="max-h-40 overflow-y-auto grid grid-cols-3 gap-1.5 rounded-xl border border-stone-200 dark:border-white/10 p-1.5" onWheel={stop}>
           {items.length === 0 ? (
             <p className="col-span-3 text-[10px] text-stone-400 text-center py-3">Aucun média compatible dans votre galerie.</p>
