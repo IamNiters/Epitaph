@@ -145,15 +145,16 @@ const fn image(
 
 const RESOLUTION_4K: OptionSpec = choice("resolution", &["1K", "2K", "4K"], "1K");
 const FORMAT_PNG_JPEG: OptionSpec = choice("outputFormat", &["png", "jpeg"], "png");
+const NANO_ASPECT_RATIO: OptionSpec = choice(
+    "aspectRatio",
+    &[
+        "auto", "1:1", "2:3", "3:2", "1:4", "4:1", "3:4", "4:3", "4:5", "5:4", "1:8", "8:1",
+        "9:16", "16:9", "21:9",
+    ],
+    "auto",
+);
 const NANO_OPTIONS: &[OptionSpec] = &[
-    choice(
-        "aspectRatio",
-        &[
-            "auto", "1:1", "2:3", "3:2", "1:4", "4:1", "3:4", "4:3", "4:5", "5:4", "1:8", "8:1",
-            "9:16", "16:9", "21:9",
-        ],
-        "auto",
-    ),
+    NANO_ASPECT_RATIO,
     RESOLUTION_4K,
     choice("outputFormat", &["jpg", "png"], "jpg"),
 ];
@@ -244,6 +245,17 @@ pub const MODELS: &[ModelSpec] = &[
         options: NANO_OPTIONS,
     },
     image("nano-banana-2-1", "Nano Banana 2.1", "Création et retouche jusqu’en 4K, avec jusqu’à dix références.", 0, 10, NANO_OPTIONS),
+    image(
+        "nano-banana-3",
+        "Nano Banana 3",
+        "Crée ou retouche des images jusqu’en 8K, avec jusqu’à 14 images de référence.",
+        0,
+        14,
+        &[
+            NANO_ASPECT_RATIO,
+            choice("resolution", &["1K", "2K", "4K", "8K"], "1K"),
+        ],
+    ),
     image("gpt-image-2-text-to-image", "GPT Image 2 · Création", "Image jusqu’en 4K avec texte lisible et fond transparent en option.", 0, 0, GPT_IMAGE_2_OPTIONS),
     image("gpt-image-2-image-to-image", "GPT Image 2 · Retouche", "Retouche guidée par un prompt et une à seize images.", 1, 16, GPT_IMAGE_2_OPTIONS),
     image("gpt-image-2-6/flare-text-to-image", "GPT Image 2.6 Flare · Création", "Génère rapidement des images jusqu’en 4K à partir d’un prompt.", 0, 0, GPT_IMAGE_2_OPTIONS),
@@ -402,7 +414,8 @@ pub fn estimated_credits(
             "2K" => 12.0,
             _ => 8.0,
         },
-        "nano-banana-2-1" => match opt("resolution") {
+        "nano-banana-2-1" | "nano-banana-3" => match opt("resolution") {
+            "8K" => 18.0,
             "4K" => 9.0,
             "2K" => 6.0,
             _ => 4.0,
@@ -500,6 +513,7 @@ pub fn market_slug(id: &str) -> &'static str {
         "gpt-4o-image" => "4o-image-api",
         "nano-banana-2" => "nano-banana-2",
         "nano-banana-2-1" => "nano-banana-2-1",
+        "nano-banana-3" => "nano-banana-3",
         "gpt-image-2-text-to-image" | "gpt-image-2-image-to-image" => "gpt-image-2",
         "gpt-image-2-6/flare-text-to-image"
         | "gpt-image-2-6/flare-image-to-image"
@@ -620,6 +634,16 @@ mod tests {
 
     #[test]
     fn modern_image_prices_account_for_resolution_and_reference_images() {
+        let nano_3 = find("nano-banana-3").unwrap();
+        let defaults = resolve_options(nano_3, None).unwrap();
+        assert_eq!(defaults["resolution"], "1K");
+        assert_eq!(estimated_credits(nano_3.id, &defaults, 0), 4.0);
+        for (resolution, credits) in [("2K", 6.0), ("4K", 9.0), ("8K", 18.0)] {
+            let options = opts(json!({ "resolution": resolution }));
+            let options = resolve_options(nano_3, Some(&options)).unwrap();
+            assert_eq!(estimated_credits(nano_3.id, &options, 14), credits);
+        }
+
         let kling = opts(json!({"resolution": "8k"}));
         let kling = resolve_options(find("kling-4-0/image").unwrap(), Some(&kling)).unwrap();
         assert_eq!(estimated_credits("kling-4-0/image", &kling, 2), 29.3);

@@ -94,16 +94,18 @@ pub fn task_body(request: &GenerationRequest) -> Option<Value> {
                 (!request.image_urls.is_empty()).then(|| json!(request.image_urls)),
             )
         }),
-        "nano-banana-2" | "nano-banana-2-1" => json!({
-            "model": request.model,
-            "input": {
+        "nano-banana-2" | "nano-banana-2-1" | "nano-banana-3" => {
+            let mut input = json!({
                 "prompt": request.prompt,
                 "image_input": request.image_urls,
                 "aspect_ratio": opt("aspectRatio"),
                 "resolution": opt("resolution"),
-                "output_format": opt("outputFormat"),
+            });
+            if request.model != "nano-banana-3" {
+                input["output_format"] = json!(opt("outputFormat"));
             }
-        }),
+            json!({ "model": request.model, "input": input })
+        }
         "gpt-image-2-text-to-image"
         | "gpt-image-2-image-to-image"
         | "gpt-image-2-6/flare-text-to-image"
@@ -449,6 +451,24 @@ mod tests {
         assert_eq!(nano["input"]["resolution"], "4K");
         assert_eq!(nano["input"]["image_input"], json!([]));
         assert_eq!(nano["input"]["output_format"], "jpg");
+
+        let nano_3 = body(
+            "nano-banana-3",
+            json!({"resolution": "8K"}),
+            &["https://a/1.png"],
+        );
+        assert_eq!(
+            nano_3,
+            json!({
+                "model": "nano-banana-3",
+                "input": {
+                    "prompt": "Un plan fixe",
+                    "image_input": ["https://a/1.png"],
+                    "aspect_ratio": "auto",
+                    "resolution": "8K",
+                }
+            })
+        );
 
         let text = body(
             "kling-2.6/text-to-video",
