@@ -313,12 +313,14 @@ Pour activer « Mot de passe oublié ? » en production, vérifier le domaine d�
 Depuis un poste de développement (Git Bash), chaque mise en production :
 
 ```bash
-deploy/deploy.sh user@serveur
+deploy/deploy.sh utilisateur@serveur ~/.ssh/ma_cle
 ```
+
+Si la clé est protégée par une passphrase, `ssh` la demande au lancement.
 
 Le script envoie le code commité (`git archive`), reconstruit les images et redémarre les services ; la base, les médias et les certificats sont conservés dans des volumes Docker.
 
-**Déploiement automatique.** Le workflow GitHub Actions [`.github/workflows/ci-deploy.yml`](.github/workflows/ci-deploy.yml) vérifie chaque pull request et chaque push (`cargo fmt`, `cargo clippy`, `cargo test` avec PostgreSQL, `npm run build`). Un push sur `main`, donc aussi le merge d’une PR, est ensuite déployé avec `deploy/deploy.sh`, puis `https://epitaph.fr/health` est vérifié. Secrets du dépôt requis : `DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_SSH_KEY` (clé privée dont la clé publique est dans `~/.ssh/authorized_keys` de cet utilisateur sur le serveur) et `DEPLOY_KNOWN_HOSTS` (sortie de `ssh-keyscan -t ed25519 <hôte>`).
+**Déploiement automatique.** Le workflow GitHub Actions [`.github/workflows/ci-deploy.yml`](.github/workflows/ci-deploy.yml) vérifie chaque pull request et chaque push (`cargo fmt`, `cargo clippy`, `cargo test` avec PostgreSQL, `npm run build`). Un push sur `main`, donc aussi le merge d’une PR, est ensuite déployé avec `deploy/deploy.sh`, puis `https://epitaph.fr/health` est vérifié. Secrets du dépôt requis : `DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_SSH_KEY` (clé privée **sans passphrase**, dédiée au déploiement, dont la clé publique est dans `~/.ssh/authorized_keys` de cet utilisateur sur le serveur ; la clé personnelle protégée par passphrase ne convient pas à la CI) et `DEPLOY_KNOWN_HOSTS` (sortie de `ssh-keyscan -t ed25519 <hôte>`).
 
 **Sauvegardes.** Le timer systemd `epitaph-backup` (fichiers dans `deploy/`) lance chaque nuit vers 3 h 30 [`deploy/backup.sh`](deploy/backup.sh) : un dump PostgreSQL par jour dans `/opt/epitaph/backups/db` (14 jours conservés) et une copie incrémentale des médias dans `/opt/epitaph/backups/media`. Commandes utiles sur le serveur :
 
