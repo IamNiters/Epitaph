@@ -8,16 +8,11 @@ import { AuthModal } from '../components/AuthModal'
 import { AppearanceSettings } from '../components/settings/AppearanceSettings'
 import { ProviderKeysSettings } from '../components/settings/ProviderKeysSettings'
 import { HUB_APPS, type HubAppItem } from '../components/landing/EpitaphHubShowcase'
+import { APP_LAUNCH as LAUNCH } from '../apps'
 import { useAuth } from '../context/AuthContext'
 import { APP_ACCENT_COLOR } from '../theme/skins'
 import { useTheme } from './graphlabs/useTheme'
 
-/** Apps with a working, account-backed studio. */
-const LAUNCH: Record<string, string> = {
-  graphlabs: '/apps/graphlabs/studio',
-  layer: '/apps/layer/studio',
-  aula: '/apps/aula/espace',
-}
 
 const ROLE_LABEL: Record<string, string> = {
   student: 'Étudiant·e',

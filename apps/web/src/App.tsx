@@ -4,6 +4,7 @@ import { AuthProvider, useAuth } from './context/AuthContext'
 import { AppearanceProvider } from './theme/AppearanceContext'
 import { AdminPage } from './pages/AdminPage'
 import { AppPreviewPage } from './pages/AppPreviewPage'
+import { AppDock } from './components/AppDock'
 import { LandingPage } from './pages/LandingPage'
 import { ResetPasswordPage } from './pages/ResetPasswordPage'
 
@@ -139,6 +140,7 @@ export function App() {
           <Route path="/design-system" element={<Suspense fallback={<p role="status">Chargement du système de design…</p>}><DesignSystem /></Suspense>} />
           <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
+          <AppDock />
         </AppearanceProvider>
       </BrowserRouter>
     </AuthProvider>
