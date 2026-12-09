@@ -94,18 +94,28 @@ pub fn task_body(request: &GenerationRequest) -> Option<Value> {
                 (!request.image_urls.is_empty()).then(|| json!(request.image_urls)),
             )
         }),
-        "nano-banana-2" | "nano-banana-2-1" | "nano-banana-3" => {
-            let mut input = json!({
+        "nano-banana-2" | "nano-banana-2-1" => json!({
+            "model": request.model,
+            "input": {
                 "prompt": request.prompt,
                 "image_input": request.image_urls,
                 "aspect_ratio": opt("aspectRatio"),
                 "resolution": opt("resolution"),
-            });
-            if request.model != "nano-banana-3" {
-                input["output_format"] = json!(opt("outputFormat"));
+                "output_format": opt("outputFormat"),
             }
-            json!({ "model": request.model, "input": input })
-        }
+        }),
+        "nano-banana-3" => json!({
+            "model": request.model,
+            "input": with_image(
+                json!({
+                    "prompt": request.prompt,
+                    "aspect_ratio": opt("aspectRatio"),
+                    "resolution": opt("resolution"),
+                }),
+                "image_input",
+                image_array(request),
+            )
+        }),
         "gpt-image-2-text-to-image"
         | "gpt-image-2-image-to-image"
         | "gpt-image-2-6/flare-text-to-image"
@@ -452,6 +462,17 @@ mod tests {
         assert_eq!(nano["input"]["image_input"], json!([]));
         assert_eq!(nano["input"]["output_format"], "jpg");
 
+        assert_eq!(
+            body("nano-banana-3", json!({}), &[]),
+            json!({
+                "model": "nano-banana-3",
+                "input": {
+                    "prompt": "Un plan fixe",
+                    "aspect_ratio": "auto",
+                    "resolution": "1K",
+                }
+            })
+        );
         let nano_3 = body(
             "nano-banana-3",
             json!({"resolution": "8K"}),
